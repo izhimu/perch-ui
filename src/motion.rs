@@ -14,17 +14,19 @@
 //! - Ambient Pulse (`2200ms`): focused-only breathing live beacons & radar rings (0% unfocused wakeup)
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::HashMap,
     f32::consts::{FRAC_PI_2, PI, TAU},
     rc::Rc,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
 use gpui::{
     AlignItems, AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, Display, Edges,
     Element, ElementId, FlexDirection, Global, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Overflow, Pixels, Style, Transformation, Window, div, point,
-    prelude::*, px, quad, radians, size, svg,
+    IntoElement, LayoutId, Overflow, Pixels, Style, Task, Transformation, Window, WindowId, div,
+    point, prelude::*, px, quad, radians, size, svg,
 };
 
 use crate::{
@@ -56,22 +58,86 @@ pub struct MotionSettings {
 
 impl Global for MotionSettings {}
 
+#[inline]
+fn parse_reduce_motion_value(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+}
+
 /// Checks `PERCH_REDUCE_MOTION`, `WALDO_REDUCE_MOTION`, `QUAKER_REDUCE_MOTION`, or `NO_MOTION` (`1` / `true`).
+/// Cached once in a process-wide `OnceLock` so per-frame `is_reduced` checks never contend on libc `getenv`.
 pub fn env_reduce_motion() -> bool {
-    for var in [
-        "PERCH_REDUCE_MOTION",
-        "WALDO_REDUCE_MOTION",
-        "QUAKER_REDUCE_MOTION",
-        "NO_MOTION",
-    ] {
-        if let Ok(value) = std::env::var(var) {
-            let trimmed = value.trim();
-            if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") {
-                return true;
-            }
-        }
+    static CACHED: OnceLock<bool> = OnceLock::new();
+    *CACHED.get_or_init(|| {
+        [
+            "PERCH_REDUCE_MOTION",
+            "WALDO_REDUCE_MOTION",
+            "QUAKER_REDUCE_MOTION",
+            "NO_MOTION",
+        ]
+        .into_iter()
+        .any(|var| {
+            std::env::var(var)
+                .ok()
+                .is_some_and(|val| parse_reduce_motion_value(&val))
+        })
+    })
+}
+
+/// Per-window coalesced timer registry for low-frequency ambient animations (e.g. `33ms` ~30 FPS
+/// breathing beacons and `40ms` caret blink), avoiding 60-144 Hz full-window VSync redraws and
+/// holding owned `Task<()>` handles so in-flight timers cancel cleanly when a window closes.
+#[derive(Default)]
+pub struct ThrottledRefreshRegistry {
+    in_flight: RefCell<HashMap<(WindowId, u32), Task<()>>>,
+}
+
+impl Global for ThrottledRefreshRegistry {}
+
+/// Initializes the coalesced throttled-refresh timer registry on `App`.
+pub fn init_throttled_refresh_registry(cx: &mut App) {
+    cx.set_global(ThrottledRefreshRegistry::default());
+}
+
+/// Coalesces periodic window refreshes onto at most one timer per `(WindowId, interval_ms)` bucket.
+pub fn schedule_throttled_refresh(window: &mut Window, cx: &App, interval: Duration) {
+    if interval.is_zero() {
+        window.request_animation_frame();
+        return;
     }
-    false
+    let Some(registry) = cx.try_global::<ThrottledRefreshRegistry>() else {
+        window.request_animation_frame();
+        return;
+    };
+    let bucket_ms = interval.as_millis().clamp(1, u128::from(u32::MAX)) as u32;
+    let window_id = window.window_handle().window_id();
+    let key = (window_id, bucket_ms);
+    if registry.in_flight.borrow().contains_key(&key) {
+        return;
+    }
+    let task = window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(interval).await;
+        let _ = cx.update(|window, cx| {
+            if let Some(reg) = cx.try_global::<ThrottledRefreshRegistry>() {
+                reg.in_flight.borrow_mut().remove(&key);
+            }
+            window.refresh();
+        });
+    });
+    if let Some(reg) = cx.try_global::<ThrottledRefreshRegistry>() {
+        reg.in_flight.borrow_mut().insert(key, task);
+    }
+}
+
+/// Cancels and drops any in-flight throttled refresh timers for `window` before closing it,
+/// preventing post-close foreground wakeups on Linux/Windows tray transitions.
+pub fn cancel_throttled_refreshes_for_window(window: &Window, cx: &App) {
+    if let Some(reg) = cx.try_global::<ThrottledRefreshRegistry>() {
+        let target_id = window.window_handle().window_id();
+        reg.in_flight
+            .borrow_mut()
+            .retain(|&(wid, _), _| wid != target_id);
+    }
 }
 
 #[inline]
@@ -305,7 +371,7 @@ pub fn ambient_pulse_window(
         return None;
     }
     let phase = (origin.elapsed().as_secs_f32() / PULSE_PERIOD_SECS).rem_euclid(1.0);
-    window.request_animation_frame();
+    schedule_throttled_refresh(window, cx, PULSE_FRAME_INTERVAL);
     Some(breathe(phase))
 }
 
@@ -1531,7 +1597,7 @@ impl Element for PulseDotElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let reduced = is_reduced(cx);
         let focused = window.is_window_active();
-        let breath = window.with_element_state(global_id.unwrap(), |state, window| {
+        let breath = window.with_element_state(global_id.unwrap(), |state, _window| {
             let state = state.unwrap_or_else(|| PulseState {
                 start: Instant::now(),
             });
@@ -1540,9 +1606,11 @@ impl Element for PulseDotElement {
             }
             let elapsed = state.start.elapsed().as_secs_f32();
             let cycle = (elapsed / DURATION_PULSE.as_secs_f32()).rem_euclid(1.0);
-            window.request_animation_frame();
             (Some(breathe(cycle)), state)
         });
+        if breath.is_some() {
+            schedule_throttled_refresh(window, cx, PULSE_FRAME_INTERVAL);
+        }
 
         let base_opacity = breath.map(|b| 0.52 + 0.48 * b).unwrap_or(1.0);
         let halo_opacity = breath.map(|b| 0.08 + 0.24 * (1.0 - b)).unwrap_or(0.0);
@@ -2107,5 +2175,9 @@ mod tests {
         assert!(anim_change && p_change == 0.0);
         assert!(KeyedEntrance::staggered(0.45, 0, 4) >= KeyedEntrance::staggered(0.45, 3, 4));
         assert_eq!(KeyedEntrance::staggered(1.0, 2, 4), 1.0);
+        assert!(parse_reduce_motion_value("1"));
+        assert!(parse_reduce_motion_value(" TRUE "));
+        assert!(!parse_reduce_motion_value("0"));
+        assert!(!parse_reduce_motion_value("false"));
     }
 }

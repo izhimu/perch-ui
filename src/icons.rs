@@ -207,6 +207,76 @@ impl IconName {
         }
     }
 
+    /// Direct constant-time string dispatch avoiding linear scan over `Self::ALL`.
+    #[inline]
+    pub fn from_path(path: &str) -> Option<Self> {
+        Some(match path {
+            "icons/activity.svg" => Self::Activity,
+            "icons/alert.svg" => Self::Alert,
+            "icons/arrow-down.svg" => Self::ArrowDown,
+            "icons/arrow-right.svg" => Self::ArrowRight,
+            "icons/bell.svg" => Self::Bell,
+            "icons/box.svg" => Self::Box,
+            "icons/check.svg" => Self::Check,
+            "icons/chevron-down.svg" => Self::ChevronDown,
+            "icons/chevron-left.svg" => Self::ChevronLeft,
+            "icons/chevron-right.svg" => Self::ChevronRight,
+            "icons/clock.svg" => Self::Clock,
+            "icons/cmd-clover.svg" => Self::CmdClover,
+            "icons/code.svg" => Self::Code,
+            "icons/collapse-all.svg" => Self::CollapseAll,
+            "icons/copy.svg" => Self::Copy,
+            "icons/cpu.svg" => Self::Cpu,
+            "icons/download.svg" => Self::Download,
+            "icons/edit.svg" => Self::Edit,
+            "icons/expand-all.svg" => Self::ExpandAll,
+            "icons/eye.svg" => Self::Eye,
+            "icons/eye-off.svg" => Self::EyeOff,
+            "icons/file-text.svg" => Self::FileText,
+            "icons/flow.svg" => Self::Flow,
+            "icons/folder.svg" => Self::Folder,
+            "icons/folder-open.svg" => Self::FolderOpen,
+            "icons/folder-plus.svg" => Self::FolderPlus,
+            "icons/folders.svg" => Self::Folders,
+            "icons/follow.svg" => Self::Follow,
+            "icons/globe.svg" => Self::Globe,
+            "icons/history.svg" => Self::History,
+            "icons/home.svg" => Self::Home,
+            "icons/info.svg" => Self::Info,
+            "icons/key.svg" => Self::Key,
+            "icons/key-diagonal.svg" => Self::KeyDiagonal,
+            "icons/layers.svg" => Self::Layers,
+            "icons/link.svg" => Self::Link,
+            "icons/list.svg" => Self::List,
+            "icons/lock.svg" => Self::Lock,
+            "icons/moon.svg" => Self::Moon,
+            "icons/more.svg" => Self::More,
+            "icons/panel-left.svg" => Self::PanelLeft,
+            "icons/pause.svg" => Self::Pause,
+            "icons/play.svg" => Self::Play,
+            "icons/plus.svg" => Self::Plus,
+            "icons/pulse.svg" => Self::Pulse,
+            "icons/refresh.svg" => Self::Refresh,
+            "icons/search.svg" => Self::Search,
+            "icons/settings.svg" => Self::Settings,
+            "icons/shield.svg" => Self::Shield,
+            "icons/shield-check.svg" => Self::ShieldCheck,
+            "icons/sliders.svg" => Self::Sliders,
+            "icons/stop.svg" => Self::Stop,
+            "icons/sun.svg" => Self::Sun,
+            "icons/terminal.svg" => Self::Terminal,
+            "icons/trash.svg" => Self::Trash,
+            "icons/users.svg" => Self::Users,
+            "icons/warning.svg" => Self::Warning,
+            "icons/win-close.svg" => Self::WinClose,
+            "icons/win-max.svg" => Self::WinMax,
+            "icons/win-min.svg" => Self::WinMin,
+            "icons/win-restore.svg" => Self::WinRestore,
+            "icons/x.svg" => Self::X,
+            _ => return None,
+        })
+    }
+
     pub const fn svg_bytes(self) -> &'static [u8] {
         match self {
             Self::Activity => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>"#,
@@ -309,10 +379,8 @@ impl AssetSource for PerchAssets {
                 return Ok(Some(Cow::Borrowed(bytes)));
             }
         }
-        for &icon in IconName::ALL {
-            if icon.path() == path {
-                return Ok(Some(Cow::Borrowed(icon.svg_bytes())));
-            }
+        if let Some(icon) = IconName::from_path(path) {
+            return Ok(Some(Cow::Borrowed(icon.svg_bytes())));
         }
         Ok(None)
     }
@@ -394,11 +462,13 @@ mod tests {
             1
         );
         for &icon in IconName::ALL {
+            assert_eq!(IconName::from_path(icon.path()), Some(icon));
             let loaded = assets
                 .load(icon.path())
                 .unwrap()
                 .expect("built-in icon must exist");
             assert!(loaded.starts_with(b"<svg"));
         }
+        assert_eq!(IconName::from_path("icons/nonexistent.svg"), None);
     }
 }

@@ -25,6 +25,7 @@ pub use theme::{
 /// `Tab` keystroke focus-ring detection, and binds `TextInput` keyboard shortcuts.
 pub fn init(cx: &mut gpui::App, initial_theme: ThemeId) {
     theme::set_default_theme(initial_theme);
+    motion::init_throttled_refresh_registry(cx);
     motion::set_reduced(cx, motion::env_reduce_motion());
     motion::install_focus_visibility_tracker(cx);
     theme::set_theme(cx, initial_theme);

@@ -8,7 +8,7 @@ use std::{borrow::Cow, ops::Range, rc::Rc, time::Instant};
 
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font,
     GlobalElementId, Hsla, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style,
     TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px,
@@ -19,7 +19,10 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::{
     color::Color,
     icons::{IconName, svg_icon},
-    motion::{DURATION_MICRO, animated_bool, breathe, ease_out_cubic, is_reduced},
+    motion::{
+        DURATION_MICRO, PULSE_FRAME_INTERVAL, animated_bool, breathe, ease_out_cubic, is_reduced,
+        schedule_throttled_refresh,
+    },
     theme::{ActiveTheme, active_palette, ui_length},
 };
 
@@ -134,6 +137,15 @@ fn offset_to_utf16_str(content: &str, offset: usize) -> usize {
     utf16_count
 }
 
+#[derive(Clone, PartialEq)]
+struct ShapedLineCacheKey {
+    display_text: SharedString,
+    font_size: Pixels,
+    font: Font,
+    text_color: Hsla,
+    marked_range: Option<Range<usize>>,
+}
+
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
@@ -141,6 +153,8 @@ pub struct TextInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
+    cached_shape_key: Option<ShapedLineCacheKey>,
+    cached_masked_bullets: Option<(usize, SharedString)>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
@@ -173,6 +187,8 @@ impl TextInput {
             selected_range: len..len,
             selection_reversed: false,
             marked_range: None,
+            cached_shape_key: None,
+            cached_masked_bullets: None,
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
@@ -631,6 +647,9 @@ struct TextElement {
 
 struct PrepaintState {
     line: Option<ShapedLine>,
+    shape_key: Option<ShapedLineCacheKey>,
+    masked_cache: Option<(usize, SharedString)>,
+    reshaping_needed: bool,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
     scroll_offset: Pixels,
@@ -686,17 +705,32 @@ impl Element for TextElement {
         let cursor = input.cursor_offset();
         let style = window.text_style();
 
-        let (display_text, text_color): (SharedString, Hsla) = if is_empty {
+        let (display_text, text_color, masked_cache): (
+            SharedString,
+            Hsla,
+            Option<(usize, SharedString)>,
+        ) = if is_empty {
             (
                 input.placeholder.clone(),
                 p.subtle_text.alpha(0.9).to_hsla(),
+                None,
             )
         } else if input.is_masked() {
-            let bullets: String =
-                std::iter::repeat_n(MASK_BULLET, input.content.chars().count()).collect();
-            (bullets.into(), style.color)
+            let char_count = input.content.chars().count();
+            let bullets = match &input.cached_masked_bullets {
+                Some((cached_len, cached_str)) if *cached_len == char_count => cached_str.clone(),
+                _ => {
+                    let s: String = std::iter::repeat_n(MASK_BULLET, char_count).collect();
+                    SharedString::from(s)
+                }
+            };
+            (
+                bullets.clone(),
+                style.color,
+                Some((char_count, bullets)),
+            )
         } else {
-            (input.content.clone(), style.color)
+            (input.content.clone(), style.color, None)
         };
 
         let disp_cursor = if is_empty {
@@ -707,51 +741,73 @@ impl Element for TextElement {
         let disp_sel = input.content_byte_to_display_byte(selected_range.start)
             ..input.content_byte_to_display_byte(selected_range.end);
 
-        let run = TextRun {
-            len: display_text.len(),
-            font: style.font(),
-            color: text_color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref()
-            && !is_empty
-        {
-            let disp_mark_start = input.content_byte_to_display_byte(marked_range.start);
-            let disp_mark_end = input.content_byte_to_display_byte(marked_range.end);
-            vec![
-                TextRun {
-                    len: disp_mark_start,
-                    ..run.clone()
-                },
-                TextRun {
-                    len: disp_mark_end.saturating_sub(disp_mark_start),
-                    underline: Some(UnderlineStyle {
-                        color: Some(run.color),
-                        thickness: px(1.0),
-                        wavy: false,
-                    }),
-                    ..run.clone()
-                },
-                TextRun {
-                    len: display_text.len().saturating_sub(disp_mark_end),
-                    ..run
-                },
-            ]
-            .into_iter()
-            .filter(|r| r.len > 0)
-            .collect()
+        let font = style.font();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let effective_marked = if is_empty {
+            None
         } else {
-            vec![run]
+            input.marked_range.clone()
+        };
+        let shape_key = ShapedLineCacheKey {
+            display_text: display_text.clone(),
+            font_size,
+            font: font.clone(),
+            text_color,
+            marked_range: effective_marked.clone(),
         };
 
-        let font_size = style.font_size.to_pixels(window.rem_size());
+        let (line, reshaping_needed) = match (&input.cached_shape_key, &input.last_layout) {
+            (Some(prev_key), Some(prev_line)) if prev_key == &shape_key => {
+                (prev_line.clone(), false)
+            }
+            _ => {
+                let run = TextRun {
+                    len: display_text.len(),
+                    font,
+                    color: text_color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let runs = if let Some(marked_range) = effective_marked.as_ref() {
+                    let disp_mark_start = input.content_byte_to_display_byte(marked_range.start);
+                    let disp_mark_end = input.content_byte_to_display_byte(marked_range.end);
+                    vec![
+                        TextRun {
+                            len: disp_mark_start,
+                            ..run.clone()
+                        },
+                        TextRun {
+                            len: disp_mark_end.saturating_sub(disp_mark_start),
+                            underline: Some(UnderlineStyle {
+                                color: Some(run.color),
+                                thickness: px(1.0),
+                                wavy: false,
+                            }),
+                            ..run.clone()
+                        },
+                        TextRun {
+                            len: display_text.len().saturating_sub(disp_mark_end),
+                            ..run
+                        },
+                    ]
+                    .into_iter()
+                    .filter(|r| r.len > 0)
+                    .collect()
+                } else {
+                    vec![run]
+                };
+                (
+                    window
+                        .text_system()
+                        .shape_line(display_text.clone(), font_size, &runs, None),
+                    true,
+                )
+            }
+        };
+
         let focused = input.focus_handle.is_focused(window);
         let display_len = if is_empty { 0 } else { display_text.len() };
-        let line = window
-            .text_system()
-            .shape_line(display_text, font_size, &runs, None);
         let cursor_pos = line.x_for_index(disp_cursor);
         let text_width = line.x_for_index(display_len);
         let viewport_width = (bounds.right() - bounds.left()).max(px(0.0));
@@ -793,6 +849,9 @@ impl Element for TextElement {
 
         PrepaintState {
             line: Some(line),
+            shape_key: Some(shape_key),
+            masked_cache,
+            reshaping_needed,
             cursor: cursor_quad,
             selection,
             scroll_offset,
@@ -819,6 +878,10 @@ impl Element for TextElement {
         );
         let line = prepaint.line.take().unwrap();
         let scroll_offset = prepaint.scroll_offset;
+        let reshaping_needed = prepaint.reshaping_needed;
+        let shape_key = prepaint.shape_key.take();
+        let masked_cache = prepaint.masked_cache.take();
+        let mut schedule_caret_breath = false;
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if let Some(selection) = prepaint.selection.take() {
                 window.paint_quad(selection);
@@ -846,16 +909,33 @@ impl Element for TextElement {
                         0.22 + 0.78 * (1.0 - breathe(cycle))
                     };
                     cursor.background = p.accent.alpha(opacity).into();
-                    window.request_animation_frame();
+                    schedule_caret_breath = true;
                 }
                 window.paint_quad(cursor);
             }
         });
-        self.input.update(cx, |input, _| {
-            input.last_layout = Some(line);
-            input.last_bounds = Some(bounds);
-            input.scroll_offset = scroll_offset;
-        });
+        if schedule_caret_breath {
+            schedule_throttled_refresh(window, cx, PULSE_FRAME_INTERVAL);
+        }
+        let needs_entity_sync = {
+            let current = self.input.read(cx);
+            reshaping_needed
+                || current.last_bounds != Some(bounds)
+                || current.scroll_offset != scroll_offset
+        };
+        if needs_entity_sync {
+            self.input.update(cx, |input, _| {
+                if reshaping_needed {
+                    input.cached_shape_key = shape_key;
+                    input.last_layout = Some(line);
+                }
+                if masked_cache.is_some() {
+                    input.cached_masked_bullets = masked_cache;
+                }
+                input.last_bounds = Some(bounds);
+                input.scroll_offset = scroll_offset;
+            });
+        }
     }
 }
 
