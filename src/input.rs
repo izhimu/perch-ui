@@ -4,7 +4,7 @@
 //!
 //! Adapted from Zed's GPUI `0.2.2` `examples/input.rs` (`licenses/gpui-input-APACHE-2.0.txt`).
 
-use std::{ops::Range, rc::Rc, time::Instant};
+use std::{borrow::Cow, ops::Range, rc::Rc, time::Instant};
 
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
@@ -75,6 +75,65 @@ pub struct InputSubmitted;
 const MASK_BULLET: char = '•';
 const MASK_BULLET_BYTES: usize = MASK_BULLET.len_utf8();
 
+#[inline]
+fn sanitize_single_line(s: &str) -> Cow<'_, str> {
+    if s.contains(['\r', '\n']) {
+        Cow::Owned(s.replace(['\r', '\n'], ""))
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+fn content_byte_to_display_byte_str(content: &str, masked: bool, byte_idx: usize) -> usize {
+    let clamped = byte_idx.min(content.len());
+    if masked {
+        content[..clamped].chars().count() * MASK_BULLET_BYTES
+    } else {
+        clamped
+    }
+}
+
+fn display_byte_to_content_byte_str(content: &str, masked: bool, display_byte_idx: usize) -> usize {
+    if !masked {
+        return display_byte_idx.min(content.len());
+    }
+    let target_chars = display_byte_idx / MASK_BULLET_BYTES;
+    if target_chars == 0 {
+        return 0;
+    }
+    content
+        .char_indices()
+        .nth(target_chars)
+        .map(|(byte_pos, _)| byte_pos)
+        .unwrap_or(content.len())
+}
+
+fn offset_from_utf16_str(content: &str, offset: usize) -> usize {
+    let mut utf8_offset = 0;
+    let mut utf16_count = 0;
+    for ch in content.chars() {
+        if utf16_count >= offset {
+            break;
+        }
+        utf16_count += ch.len_utf16();
+        utf8_offset += ch.len_utf8();
+    }
+    utf8_offset
+}
+
+fn offset_to_utf16_str(content: &str, offset: usize) -> usize {
+    let mut utf8_offset = 0;
+    let mut utf16_count = 0;
+    for ch in content.chars() {
+        if utf8_offset >= offset {
+            break;
+        }
+        utf8_offset += ch.len_utf8();
+        utf16_count += ch.len_utf16();
+    }
+    utf16_count
+}
+
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
@@ -104,11 +163,12 @@ impl TextInput {
     ) -> Self {
         cx.observe_global::<ActiveTheme>(|_, cx| cx.notify())
             .detach();
-        let content_str: String = content.into();
-        let len = content_str.len();
+        let raw_str: String = content.into();
+        let clean = sanitize_single_line(&raw_str).into_owned();
+        let len = clean.len();
         Self {
             focus_handle: cx.focus_handle().tab_index(0).tab_stop(true),
-            content: content_str.into(),
+            content: clean.into(),
             placeholder: placeholder.into(),
             selected_range: len..len,
             selection_reversed: false,
@@ -172,7 +232,7 @@ impl TextInput {
 
     #[inline]
     pub fn is_masked(&self) -> bool {
-        self.password && !self.revealed && self.marked_range.is_none()
+        self.password && !self.revealed
     }
 
     pub fn text(&self) -> String {
@@ -192,11 +252,13 @@ impl TextInput {
     }
 
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.content.as_ref() == text {
+        let clean = sanitize_single_line(text);
+        if self.content.as_ref() == clean.as_ref() {
             return;
         }
-        self.content = text.to_owned().into();
-        self.selected_range = text.len()..text.len();
+        let len = clean.len();
+        self.content = clean.into_owned().into();
+        self.selected_range = len..len;
         self.selection_reversed = false;
         self.marked_range = None;
         self.last_cursor_activity = Instant::now();
@@ -209,27 +271,11 @@ impl TextInput {
     }
 
     fn content_byte_to_display_byte(&self, byte_idx: usize) -> usize {
-        let clamped = byte_idx.min(self.content.len());
-        if self.is_masked() {
-            self.content[..clamped].chars().count() * MASK_BULLET_BYTES
-        } else {
-            clamped
-        }
+        content_byte_to_display_byte_str(&self.content, self.is_masked(), byte_idx)
     }
 
     fn display_byte_to_content_byte(&self, display_byte_idx: usize) -> usize {
-        if !self.is_masked() {
-            return display_byte_idx.min(self.content.len());
-        }
-        let target_chars = display_byte_idx / MASK_BULLET_BYTES;
-        if target_chars == 0 {
-            return 0;
-        }
-        self.content
-            .char_indices()
-            .nth(target_chars)
-            .map(|(byte_pos, _)| byte_pos)
-            .unwrap_or(self.content.len())
+        display_byte_to_content_byte_str(&self.content, self.is_masked(), display_byte_idx)
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
@@ -371,12 +417,6 @@ impl TextInput {
         else {
             return 0;
         };
-        if position.y < bounds.top() {
-            return 0;
-        }
-        if position.y > bounds.bottom() {
-            return self.content.len();
-        }
         let display_idx = line.closest_index_for_x(position.x - bounds.left() + self.scroll_offset);
         self.display_byte_to_content_byte(display_idx)
     }
@@ -396,29 +436,11 @@ impl TextInput {
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf8_offset = 0;
-        let mut utf16_count = 0;
-        for ch in self.content.chars() {
-            if utf16_count >= offset {
-                break;
-            }
-            utf16_count += ch.len_utf16();
-            utf8_offset += ch.len_utf8();
-        }
-        utf8_offset
+        offset_from_utf16_str(&self.content, offset)
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
-        let mut utf8_offset = 0;
-        let mut utf16_count = 0;
-        for ch in self.content.chars() {
-            if utf8_offset >= offset {
-                break;
-            }
-            utf8_offset += ch.len_utf8();
-            utf16_count += ch.len_utf16();
-        }
-        utf16_count
+        offset_to_utf16_str(&self.content, offset)
     }
 
     fn range_to_utf16(&self, range: Range<usize>) -> Range<usize> {
@@ -455,7 +477,13 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let range = self.range_from_utf16(range_utf16);
         actual_range.replace(self.range_to_utf16(range.clone()));
-        Some(self.content[range].to_string())
+        if self.is_masked() {
+            Some(
+                std::iter::repeat_n(MASK_BULLET, self.content[range].chars().count()).collect(),
+            )
+        } else {
+            Some(self.content[range].to_string())
+        }
     }
 
     fn selected_text_range(
@@ -487,15 +515,17 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let clean = sanitize_single_line(new_text);
         let range = range_utf16
             .as_ref()
             .map(|range| self.range_from_utf16(range.clone()))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
-        self.selected_range = range.start + new_text.len()..range.start + new_text.len();
+        self.content = (self.content[0..range.start].to_owned()
+            + clean.as_ref()
+            + &self.content[range.end..])
+            .into();
+        self.selected_range = range.start + clean.len()..range.start + clean.len();
         self.marked_range.take();
         self.last_cursor_activity = Instant::now();
         cx.emit(InputChanged);
@@ -510,23 +540,25 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let clean = sanitize_single_line(new_text);
         let range = range_utf16
             .as_ref()
             .map(|range| self.range_from_utf16(range.clone()))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
-        if !new_text.is_empty() {
-            self.marked_range = Some(range.start..range.start + new_text.len());
+        self.content = (self.content[0..range.start].to_owned()
+            + clean.as_ref()
+            + &self.content[range.end..])
+            .into();
+        if !clean.is_empty() {
+            self.marked_range = Some(range.start..range.start + clean.len());
         } else {
             self.marked_range = None;
         }
         self.selected_range = new_selected_range_utf16
-            .map(|selected| self.range_from_utf16(selected))
+            .map(|selected| offset_from_utf16_str(clean.as_ref(), selected.start)..offset_from_utf16_str(clean.as_ref(), selected.end))
             .map(|selected| range.start + selected.start..range.start + selected.end)
-            .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
+            .unwrap_or_else(|| range.start + clean.len()..range.start + clean.len());
         self.last_cursor_activity = Instant::now();
         cx.emit(InputChanged);
         cx.notify();
@@ -684,15 +716,17 @@ impl Element for TextElement {
             strikethrough: None,
         };
         let runs = if let Some(marked_range) = input.marked_range.as_ref()
-            && !input.is_masked()
+            && !is_empty
         {
+            let disp_mark_start = input.content_byte_to_display_byte(marked_range.start);
+            let disp_mark_end = input.content_byte_to_display_byte(marked_range.end);
             vec![
                 TextRun {
-                    len: marked_range.start,
+                    len: disp_mark_start,
                     ..run.clone()
                 },
                 TextRun {
-                    len: marked_range.end - marked_range.start,
+                    len: disp_mark_end.saturating_sub(disp_mark_start),
                     underline: Some(UnderlineStyle {
                         color: Some(run.color),
                         thickness: px(1.0),
@@ -701,7 +735,7 @@ impl Element for TextElement {
                     ..run.clone()
                 },
                 TextRun {
-                    len: display_text.len().saturating_sub(marked_range.end),
+                    len: display_text.len().saturating_sub(disp_mark_end),
                     ..run
                 },
             ]
@@ -1035,5 +1069,30 @@ mod tests {
             compute_horizontal_scroll(px(100.0), px(100.0), px(300.0), px(202.0)),
             px(0.0)
         );
+    }
+
+    #[test]
+    fn password_bullet_mapping_and_utf16_handle_cjk_and_emoji() {
+        // '🔑' (4 UTF-8 bytes, 2 UTF-16 units) + 'a' (1 byte, 1 unit) + '密' (3 bytes, 1 unit)
+        let secret = "🔑a密";
+        assert_eq!(secret.len(), 8);
+        assert_eq!(content_byte_to_display_byte_str(secret, true, 0), 0);
+        assert_eq!(content_byte_to_display_byte_str(secret, true, 4), 3);
+        assert_eq!(content_byte_to_display_byte_str(secret, true, 5), 6);
+        assert_eq!(content_byte_to_display_byte_str(secret, true, 8), 9);
+
+        assert_eq!(display_byte_to_content_byte_str(secret, true, 0), 0);
+        assert_eq!(display_byte_to_content_byte_str(secret, true, 3), 4);
+        assert_eq!(display_byte_to_content_byte_str(secret, true, 6), 5);
+        assert_eq!(display_byte_to_content_byte_str(secret, true, 9), 8);
+
+        assert_eq!(offset_to_utf16_str(secret, 4), 2);
+        assert_eq!(offset_to_utf16_str(secret, 5), 3);
+        assert_eq!(offset_to_utf16_str(secret, 8), 4);
+        assert_eq!(offset_from_utf16_str(secret, 2), 4);
+        assert_eq!(offset_from_utf16_str(secret, 3), 5);
+        assert_eq!(offset_from_utf16_str(secret, 4), 8);
+
+        assert_eq!(sanitize_single_line("hello\r\nworld\n").as_ref(), "helloworld");
     }
 }

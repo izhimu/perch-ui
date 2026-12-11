@@ -15,13 +15,18 @@ pub use color::Color;
 pub use gpui;
 pub use icons::{IconName, PerchAssets};
 pub use input::{InputChanged, InputSubmitted, TextInput};
-pub use theme::{ActiveTheme, ThemeDefinition, ThemeId, ThemeMode, ThemePalette, ui_length};
+pub use theme::{
+    ActiveTheme, ThemeDefinition, ThemeId, ThemeMode, ThemePalette, default_theme_id,
+    set_default_theme, ui_length,
+};
 
-/// Initializes `perch-ui` globals (`ActiveTheme`, `MotionSettings`, `FocusVisibility`)
-/// and binds `TextInput` keyboard shortcuts in a single call at GPUI application startup.
+/// Initializes `perch-ui` globals (`ActiveTheme`, `MotionSettings`, `FocusVisibility`),
+/// registers `initial_theme` as the application's default theme family, installs global
+/// `Tab` keystroke focus-ring detection, and binds `TextInput` keyboard shortcuts.
 pub fn init(cx: &mut gpui::App, initial_theme: ThemeId) {
+    theme::set_default_theme(initial_theme);
     motion::set_reduced(cx, motion::env_reduce_motion());
-    motion::set_keyboard_focus_visible(cx, false);
+    motion::install_focus_visibility_tracker(cx);
     theme::set_theme(cx, initial_theme);
     input::bind_text_input_keys(cx);
 }

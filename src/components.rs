@@ -3,7 +3,6 @@
 //! spring switches/option cards, progress bars, tooltips, and modal/alert/toast overlays.
 
 use std::{
-    cell::RefCell,
     f32::consts::{PI, TAU},
     rc::Rc,
 };
@@ -299,17 +298,21 @@ pub fn hero_card_with_pulse(
         Color::hex_alpha(0x1c2b1f, 0.05),
         Color::hex_alpha(0x000000, 0.24),
     );
-    let r_in = 72.0 + radar_breath * 2.8;
-    let r_out = 132.0 + radar_breath * 4.6;
+    let r_in_base = 72.0 + radar_breath * 2.8;
+    let r_out_base = 132.0 + radar_breath * 4.6;
 
     let radar_canvas = canvas(
         move |bounds, _window, _cx| bounds,
         move |bounds, _, window, _cx| {
-            let cx_pt = f32::from(bounds.origin.x) + f32::from(bounds.size.width) - 88.0;
-            let cy_pt = f32::from(bounds.origin.y) + 20.0;
+            let scale = f32::from(window.rem_size()) / crate::theme::BASE_REM_SIZE;
+            let cx_pt = f32::from(bounds.origin.x) + f32::from(bounds.size.width) - 88.0 * scale;
+            let cy_pt = f32::from(bounds.origin.y) + 20.0 * scale;
+            let r_in = r_in_base * scale;
+            let r_out = r_out_base * scale;
+            let stroke_w = px(20.0 * scale);
             let segments = 64usize;
             for (r, color) in [(r_in, ring_inner), (r_out, ring_outer)] {
-                let mut pb = PathBuilder::stroke(px(20.0));
+                let mut pb = PathBuilder::stroke(stroke_w);
                 for step in 0..=segments {
                     let angle = (step as f32 / segments as f32) * TAU;
                     let pt = point(
@@ -329,8 +332,8 @@ pub fn hero_card_with_pulse(
             }
         },
     )
-    .w(px(370.0))
-    .h(px(195.0))
+    .w(ui_length(370.0))
+    .h(ui_length(195.0))
     .absolute()
     .top_0()
     .right_0();
@@ -941,13 +944,15 @@ pub fn sidebar_nav_track(
 #[allow(clippy::too_many_arguments)]
 pub fn sidebar_nav_item(
     p: &ThemePalette,
-    id: &'static str,
+    id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     icon: IconName,
     active: bool,
     badge: Option<(String, NavBadgeTone)>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let el_id: ElementId = id.into();
+    let anim_id = (el_id.clone(), "perch-sidebar-item-t");
     let (_, _, _, active_icon) = p.nav_capsule_colors();
     let idle_icon = p.muted;
     let idle_text = p.muted;
@@ -967,7 +972,7 @@ pub fn sidebar_nav_item(
     let on_click = Rc::new(on_click);
 
     animated_bool(
-        (ElementId::from("perch_sidebar_item_t"), id),
+        anim_id,
         active,
         DURATION_FAST,
         ease_out_cubic,
@@ -977,11 +982,12 @@ pub fn sidebar_nav_item(
             let on_click = Rc::clone(&on_click);
             let badge = badge.clone();
             let label = label.clone();
+            let el_id = el_id.clone();
 
             with_focus_visible(move |show_focus| {
                 let on_click = Rc::clone(&on_click);
                 div()
-                    .id(id)
+                    .id(el_id)
                     .tab_index(0)
                     .w_full()
                     .h(ui_length(39.0))
@@ -1091,7 +1097,7 @@ pub fn segmented_pill_group(
 #[allow(clippy::too_many_arguments)]
 pub fn segmented_pill_item(
     p: &ThemePalette,
-    id: &'static str,
+    id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     icon: Option<IconName>,
     active: bool,
@@ -1099,6 +1105,8 @@ pub fn segmented_pill_item(
     equal_flex: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let el_id: ElementId = id.into();
+    let anim_id = (el_id.clone(), "perch-pill-item-t");
     let hover_bg = p.theme_color(
         Color::hex_alpha(0x09090b, 0.04),
         Color::hex_alpha(0xffffff, 0.045),
@@ -1116,7 +1124,7 @@ pub fn segmented_pill_item(
     div()
         .when(equal_flex, |d| d.flex_1().min_w_0())
         .child(animated_bool(
-            (ElementId::from("perch_pill_item_t"), id),
+            anim_id,
             active,
             DURATION_FAST,
             ease_out_cubic,
@@ -1124,9 +1132,10 @@ pub fn segmented_pill_item(
                 let text_color = palette_color(item_t, muted_fg, active_fg);
                 let on_click = Rc::clone(&on_click);
                 let label = label.clone();
+                let el_id = el_id.clone();
 
                 div()
-                    .id(id)
+                    .id(el_id)
                     .w_full()
                     .px(ui_length(11.0))
                     .py(ui_length(5.5))
@@ -1233,7 +1242,7 @@ pub enum ToggleBadgeTone {
 #[allow(clippy::too_many_arguments)]
 pub fn toggle_option_card(
     p: &ThemePalette,
-    id: &'static str,
+    id: impl Into<ElementId>,
     is_on: bool,
     title: impl Into<SharedString>,
     badge: Option<(SharedString, ToggleBadgeTone)>,
@@ -1241,10 +1250,15 @@ pub fn toggle_option_card(
     expanded_body: Option<AnyElement>,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let el_id: ElementId = id.into();
+    let spring_id = (el_id.clone(), "perch-toggle-card-spring");
+    let drawer_id = (el_id.clone(), "perch-toggle-card-drawer");
     let idle_bg = p.panel.mix(p.surface, 0.5);
     let active_bg = p.surface.mix(p.accent, 0.08);
     let idle_border = p.border;
     let active_border = p.border.mix(p.accent, 0.42);
+    let card_bg = if is_on { active_bg } else { idle_bg };
+    let card_border = if is_on { active_border } else { idle_border };
     let hover_bg = p.theme_color(
         Color::hex_alpha(0x09090b, 0.028),
         Color::hex_alpha(0xffffff, 0.03),
@@ -1265,166 +1279,156 @@ pub fn toggle_option_card(
     let description: SharedString = description.into();
     let on_toggle = Rc::new(on_toggle);
     let has_expanded = expanded_body.is_some();
-    let expanded_cell = Rc::new(RefCell::new(expanded_body));
 
-    animated_spring(
-        (ElementId::from("perch_toggle_card_spring"), id),
-        is_on,
-        move |on_t| {
+    div()
+        .w_full()
+        .rounded(ui_length(12.0))
+        .bg(card_bg)
+        .border_1()
+        .border_color(card_border.to_hsla())
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(animated_spring(spring_id, is_on, move |on_t| {
             let blend_t = on_t.clamp(0.0, 1.0);
-            let card_bg = palette_color(blend_t, idle_bg, active_bg);
-            let card_border = palette_color(blend_t, idle_border, active_border);
             let switch_track = palette_color(blend_t, off_track, accent);
             let switch_thumb = palette_color(blend_t, Color::WHITE, on_accent);
             let thumb_x = (3.0 + on_t * 18.0).clamp(1.8, 22.2);
             let on_toggle = Rc::clone(&on_toggle);
-            let expanded_el = expanded_cell.borrow_mut().take();
             let header_round_bottom = !has_expanded || (!is_on && blend_t <= 0.01);
             let badge = badge.clone();
             let title = title.clone();
             let description = description.clone();
+            let header_id = el_id.clone();
 
             div()
+                .id(header_id)
                 .w_full()
-                .rounded(ui_length(12.0))
-                .bg(card_bg)
-                .border_1()
-                .border_color(card_border.to_hsla())
+                .px(ui_length(15.0))
+                .py(ui_length(13.0))
+                .gap(ui_length(14.0))
+                .rounded_t(ui_length(11.0))
+                .when(header_round_bottom, |d| d.rounded_b(ui_length(11.0)))
                 .flex()
-                .flex_col()
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(press_bg))
+                .on_click(move |ev, win, cx| on_toggle(ev, win, cx))
                 .child(
                     div()
-                        .id(id)
-                        .w_full()
-                        .px(ui_length(15.0))
-                        .py(ui_length(13.0))
-                        .gap(ui_length(14.0))
-                        .rounded_t(ui_length(11.0))
-                        .when(header_round_bottom, |d| d.rounded_b(ui_length(11.0)))
+                        .flex_1()
+                        .min_w_0()
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .active(move |s| s.bg(press_bg))
-                        .on_click(move |ev, win, cx| on_toggle(ev, win, cx))
+                        .flex_col()
+                        .gap(ui_length(4.0))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
                                 .flex()
-                                .flex_col()
-                                .gap(ui_length(4.0))
+                                .items_center()
+                                .gap(ui_length(8.0))
+                                .flex_wrap()
                                 .child(
                                     div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(ui_length(8.0))
-                                        .flex_wrap()
-                                        .child(
-                                            div()
-                                                .text_size(ui_length(13.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(fg.to_hsla())
-                                                .child(title),
-                                        )
-                                        .when_some(badge, |row, (badge_text, tone)| {
-                                            let (b_bg, b_fg) = match tone {
-                                                ToggleBadgeTone::Accent => {
-                                                    (accent.alpha(0.16), accent)
-                                                }
-                                                ToggleBadgeTone::Success => {
-                                                    (success.alpha(0.18), success_bright)
-                                                }
-                                                ToggleBadgeTone::Amber => {
-                                                    (warning.alpha(0.18), warning)
-                                                }
-                                            };
-                                            row.child(
-                                                div()
-                                                    .px(ui_length(7.0))
-                                                    .py(ui_length(2.0))
-                                                    .rounded(ui_length(5.0))
-                                                    .bg(b_bg)
-                                                    .text_size(ui_length(10.5))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(b_fg.to_hsla())
-                                                    .child(badge_text),
-                                            )
-                                        }),
+                                        .text_size(ui_length(13.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(fg.to_hsla())
+                                        .child(title),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(ui_length(12.0))
-                                        .line_height(ui_length(18.0))
-                                        .text_color(muted_fg.to_hsla())
-                                        .child(description),
-                                ),
+                                .when_some(badge, |row, (badge_text, tone)| {
+                                    let (b_bg, b_fg) = match tone {
+                                        ToggleBadgeTone::Accent => (accent.alpha(0.16), accent),
+                                        ToggleBadgeTone::Success => {
+                                            (success.alpha(0.18), success_bright)
+                                        }
+                                        ToggleBadgeTone::Amber => (warning.alpha(0.18), warning),
+                                    };
+                                    row.child(
+                                        div()
+                                            .px(ui_length(7.0))
+                                            .py(ui_length(2.0))
+                                            .rounded(ui_length(5.0))
+                                            .bg(b_bg)
+                                            .text_size(ui_length(10.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(b_fg.to_hsla())
+                                            .child(badge_text),
+                                    )
+                                }),
                         )
                         .child(
                             div()
-                                .flex_none()
-                                .relative()
-                                .w(ui_length(40.0))
-                                .h(ui_length(22.0))
-                                .rounded(ui_length(11.0))
-                                .bg(switch_track)
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top(ui_length(3.0))
-                                        .left(ui_length(thumb_x))
-                                        .w(ui_length(16.0))
-                                        .h(ui_length(16.0))
-                                        .rounded(ui_length(8.0))
-                                        .bg(switch_thumb),
-                                ),
+                                .text_size(ui_length(12.0))
+                                .line_height(ui_length(18.0))
+                                .text_color(muted_fg.to_hsla())
+                                .child(description),
                         ),
                 )
-                .when_some(expanded_el, |card, body| {
-                    card.child(animated_collapse(
-                        (ElementId::from("perch_toggle_card_drawer"), id),
-                        is_on,
-                        DURATION_ACCORDION,
+                .child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .w(ui_length(40.0))
+                        .h(ui_length(22.0))
+                        .rounded(ui_length(11.0))
+                        .bg(switch_track)
+                        .child(
+                            div()
+                                .absolute()
+                                .top(ui_length(3.0))
+                                .left(ui_length(thumb_x))
+                                .w(ui_length(16.0))
+                                .h(ui_length(16.0))
+                                .rounded(ui_length(8.0))
+                                .bg(switch_thumb),
+                        ),
+                )
+                .into_any_element()
+        }))
+        .when_some(expanded_body, |card, body| {
+            card.child(animated_collapse(
+                drawer_id,
+                is_on,
+                DURATION_ACCORDION,
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div().w_full().px(ui_length(15.0)).child(
+                            div()
+                                .w_full()
+                                .h(px(1.0))
+                                .bg(card_border.alpha(0.65)),
+                        ),
+                    )
+                    .child(
                         div()
                             .w_full()
+                            .px(ui_length(15.0))
+                            .pt(ui_length(11.0))
+                            .pb(ui_length(13.0))
+                            .gap(ui_length(6.0))
                             .flex()
                             .flex_col()
-                            .child(
-                                div().w_full().px(ui_length(15.0)).child(
-                                    div()
-                                        .w_full()
-                                        .h(px(1.0))
-                                        .bg(card_border.alpha(0.65)),
-                                ),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .px(ui_length(15.0))
-                                    .pt(ui_length(11.0))
-                                    .pb(ui_length(13.0))
-                                    .gap(ui_length(6.0))
-                                    .flex()
-                                    .flex_col()
-                                    .child(body),
-                            ),
-                    ))
-                })
-                .into_any_element()
-        },
-    )
+                            .child(body),
+                    ),
+            ))
+        })
 }
 
 /// Spring-animated radio selection card with title and subtitle.
 pub fn radio_option_card(
     p: &ThemePalette,
-    id: &'static str,
+    id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let el_id: ElementId = id.into();
+    let spring_id = (el_id.clone(), "perch-radio-card-spring");
     let dt = p.dark_t();
     let idle_bg = p.surface;
     let sel_bg = p.surface.mix(p.accent, 0.11);
@@ -1441,24 +1445,22 @@ pub fn radio_option_card(
     let subtitle: SharedString = subtitle.into();
     let on_click = Rc::new(on_click);
 
-    animated_spring(
-        (ElementId::from("perch_radio_card_spring"), id),
-        selected,
-        move |sel_t| {
-            let blend_t = sel_t.clamp(0.0, 1.0);
-            let bg = palette_color(blend_t, idle_bg, sel_bg);
-            let hover_bg = palette_color(blend_t, idle_hover, sel_hover);
-            let press_bg = hover_bg.mix(Color::BLACK, lerp(0.06, 0.14, dt));
-            let border_c = palette_color(blend_t, idle_border, sel_border);
-            let title_c = palette_color(blend_t, fg, sel_title);
-            let ring_c = palette_color(blend_t, idle_ring, sel_ring);
-            let dot_d = (8.0 * sel_t).clamp(0.0, 9.6);
-            let on_click = Rc::clone(&on_click);
-            let title = title.clone();
-            let subtitle = subtitle.clone();
+    animated_spring(spring_id, selected, move |sel_t| {
+        let blend_t = sel_t.clamp(0.0, 1.0);
+        let bg = palette_color(blend_t, idle_bg, sel_bg);
+        let hover_bg = palette_color(blend_t, idle_hover, sel_hover);
+        let press_bg = hover_bg.mix(Color::BLACK, lerp(0.06, 0.14, dt));
+        let border_c = palette_color(blend_t, idle_border, sel_border);
+        let title_c = palette_color(blend_t, fg, sel_title);
+        let ring_c = palette_color(blend_t, idle_ring, sel_ring);
+        let dot_d = (8.0 * sel_t).clamp(0.0, 9.6);
+        let on_click = Rc::clone(&on_click);
+        let title = title.clone();
+        let subtitle = subtitle.clone();
+        let card_id = el_id.clone();
 
-            div()
-                .id(id)
+        div()
+            .id(card_id)
                 .w_full()
                 .px(ui_length(16.0))
                 .py(ui_length(14.0))
@@ -1764,7 +1766,7 @@ pub fn empty_state(
 #[allow(clippy::too_many_arguments)]
 pub fn modal_overlay(
     p: &ThemePalette,
-    id: &'static str,
+    id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     body: impl IntoElement,
     progress: f32,
@@ -1772,6 +1774,9 @@ pub fn modal_overlay(
     scrim_corners: Corners<Pixels>,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let el_id: ElementId = id.into();
+    let scrim_id = (el_id.clone(), "perch-scrim");
+    let close_x_id = (el_id.clone(), "perch-close-x");
     let title: SharedString = title.into();
     let prog = progress.clamp(0.0, 1.0);
     let on_close = Rc::new(on_close);
@@ -1783,86 +1788,83 @@ pub fn modal_overlay(
     );
     let scrim_c = p.scrim.alpha(p.scrim.a * prog);
 
-    apply_stateful_corners(
-        div().id((ElementId::from(id), "perch-scrim")),
-        scrim_corners,
-    )
-    .absolute()
-    .inset_0()
-    .p(ui_length(20.0))
-    .bg(scrim_c)
-    .when(interactive, |d| {
-        d.occlude()
-            .on_click(move |ev, win, cx| on_close_backdrop(ev, win, cx))
-    })
-    .flex()
-    .items_center()
-    .justify_center()
-    .child(
-        div()
-            .id(id)
-            .relative()
-            .top(ui_length((1.0 - prog) * 8.0))
-            .opacity(prog)
-            .w(ui_length(512.0))
-            .max_w_full()
-            .px(ui_length(22.0))
-            .py(ui_length(18.0))
-            .gap(ui_length(14.0))
-            .rounded(ui_length(p.radius_lg))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border_strong.to_hsla())
-            .shadow_xl()
-            .flex()
-            .flex_col()
-            .when(interactive, |d| {
-                d.on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
+    apply_stateful_corners(div().id(scrim_id), scrim_corners)
+        .absolute()
+        .inset_0()
+        .p(ui_length(20.0))
+        .bg(scrim_c)
+        .when(interactive, |d| {
+            d.occlude()
+                .on_click(move |ev, win, cx| on_close_backdrop(ev, win, cx))
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id(el_id)
+                .relative()
+                .top(ui_length((1.0 - prog) * 8.0))
+                .opacity(prog)
+                .w(ui_length(512.0))
+                .max_w_full()
+                .px(ui_length(22.0))
+                .py(ui_length(18.0))
+                .gap(ui_length(14.0))
+                .rounded(ui_length(p.radius_lg))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border_strong.to_hsla())
+                .shadow_xl()
+                .flex()
+                .flex_col()
+                .when(interactive, |d| {
+                    d.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(|_, _, cx| {
+                        cx.stop_propagation();
+                    })
                 })
-                .on_click(|_, _, cx| {
-                    cx.stop_propagation();
-                })
-            })
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(ui_length(12.0))
-                    .child(
-                        div()
-                            .text_size(ui_length(16.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(p.text.to_hsla())
-                            .truncate()
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .id((ElementId::from(id), "perch-close-x"))
-                            .w(ui_length(28.0))
-                            .h(ui_length(28.0))
-                            .rounded(ui_length(7.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(close_hover))
-                            .on_click(move |ev, win, cx| on_close_btn(ev, win, cx))
-                            .child(svg_icon(IconName::X, 14.5, p.muted)),
-                    ),
-            )
-            .child(body),
-    )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(ui_length(12.0))
+                        .child(
+                            div()
+                                .text_size(ui_length(16.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.text.to_hsla())
+                                .truncate()
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .id(close_x_id)
+                                .w(ui_length(28.0))
+                                .h(ui_length(28.0))
+                                .rounded(ui_length(7.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(close_hover))
+                                .on_click(move |ev, win, cx| on_close_btn(ev, win, cx))
+                                .child(svg_icon(IconName::X, 14.5, p.muted)),
+                        ),
+                )
+                .child(body),
+        )
 }
 
 /// Centered danger/confirmation alert dialog (`440px` base width).
 #[allow(clippy::too_many_arguments)]
 pub fn alert_dialog_overlay(
     p: &ThemePalette,
-    id: &'static str,
+    id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
     cancel_label: impl Into<SharedString>,
@@ -1874,6 +1876,10 @@ pub fn alert_dialog_overlay(
     on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let el_id: ElementId = id.into();
+    let scrim_id = (el_id.clone(), "perch-alert-scrim");
+    let cancel_id = (el_id.clone(), "cancel");
+    let confirm_id = (el_id.clone(), "confirm");
     let title: SharedString = title.into();
     let description: SharedString = description.into();
     let prog = progress.clamp(0.0, 1.0);
@@ -1882,97 +1888,94 @@ pub fn alert_dialog_overlay(
     let on_cancel_btn = Rc::clone(&on_cancel);
     let scrim_c = p.scrim.alpha(p.scrim.a * prog);
 
-    apply_stateful_corners(
-        div().id((ElementId::from(id), "perch-alert-scrim")),
-        scrim_corners,
-    )
-    .absolute()
-    .inset_0()
-    .p(ui_length(20.0))
-    .bg(scrim_c)
-    .when(interactive, |d| {
-        d.occlude()
-            .on_click(move |ev, win, cx| on_cancel_backdrop(ev, win, cx))
-    })
-    .flex()
-    .items_center()
-    .justify_center()
-    .child(
-        div()
-            .id(id)
-            .relative()
-            .top(ui_length((1.0 - prog) * 8.0))
-            .opacity(prog)
-            .w(ui_length(440.0))
-            .max_w_full()
-            .p(ui_length(22.0))
-            .gap(ui_length(14.0))
-            .rounded(ui_length(p.radius_lg))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border_strong.to_hsla())
-            .shadow_xl()
-            .flex()
-            .flex_col()
-            .when(interactive, |d| {
-                d.on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
+    apply_stateful_corners(div().id(scrim_id), scrim_corners)
+        .absolute()
+        .inset_0()
+        .p(ui_length(20.0))
+        .bg(scrim_c)
+        .when(interactive, |d| {
+            d.occlude()
+                .on_click(move |ev, win, cx| on_cancel_backdrop(ev, win, cx))
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id(el_id)
+                .relative()
+                .top(ui_length((1.0 - prog) * 8.0))
+                .opacity(prog)
+                .w(ui_length(440.0))
+                .max_w_full()
+                .p(ui_length(22.0))
+                .gap(ui_length(14.0))
+                .rounded(ui_length(p.radius_lg))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border_strong.to_hsla())
+                .shadow_xl()
+                .flex()
+                .flex_col()
+                .when(interactive, |d| {
+                    d.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(|_, _, cx| {
+                        cx.stop_propagation();
+                    })
                 })
-                .on_click(|_, _, cx| {
-                    cx.stop_propagation();
-                })
-            })
-            .child(
-                div()
-                    .text_size(ui_length(16.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(p.text.to_hsla())
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(ui_length(13.0))
-                    .line_height(ui_length(19.0))
-                    .text_color(p.muted.to_hsla())
-                    .child(description),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .pt(ui_length(4.0))
-                    .flex()
-                    .justify_end()
-                    .gap(ui_length(8.0))
-                    .child(button(
-                        (ElementId::from(id), "cancel"),
-                        p,
-                        cancel_label,
-                        ButtonVariant::Outline,
-                        ButtonSize::Normal,
-                        None,
-                        false,
-                        false,
-                        None,
-                        move |ev, win, cx| on_cancel_btn(ev, win, cx),
-                    ))
-                    .child(button(
-                        (ElementId::from(id), "confirm"),
-                        p,
-                        confirm_label,
-                        if danger {
-                            ButtonVariant::Danger
-                        } else {
-                            ButtonVariant::Primary
-                        },
-                        ButtonSize::Normal,
-                        None,
-                        false,
-                        false,
-                        None,
-                        on_confirm,
-                    )),
-            ),
-    )
+                .child(
+                    div()
+                        .text_size(ui_length(16.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.text.to_hsla())
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(ui_length(13.0))
+                        .line_height(ui_length(19.0))
+                        .text_color(p.muted.to_hsla())
+                        .child(description),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .pt(ui_length(4.0))
+                        .flex()
+                        .justify_end()
+                        .gap(ui_length(8.0))
+                        .child(button(
+                            cancel_id,
+                            p,
+                            cancel_label,
+                            ButtonVariant::Outline,
+                            ButtonSize::Normal,
+                            None,
+                            false,
+                            false,
+                            None,
+                            move |ev, win, cx| on_cancel_btn(ev, win, cx),
+                        ))
+                        .child(button(
+                            confirm_id,
+                            p,
+                            confirm_label,
+                            if danger {
+                                ButtonVariant::Danger
+                            } else {
+                                ButtonVariant::Primary
+                            },
+                            ButtonSize::Normal,
+                            None,
+                            false,
+                            false,
+                            None,
+                            on_confirm,
+                        )),
+                ),
+        )
 }
 
 /// Top floating toast notification anchored at `top: 52px`.
@@ -2056,5 +2059,10 @@ mod tests {
             window_corner_radii_from_state(client, true, false, 14.0),
             Corners::all(px(0.0))
         );
+
+        // Rounded corner interior clipping check for hero pulse arcs
+        assert!(point_in_rounded_rect(50.0, 50.0, 200.0, 100.0, 16.0));
+        assert!(!point_in_rounded_rect(1.0, 1.0, 200.0, 100.0, 16.0));
+        assert!(point_in_rounded_rect(1.0, 1.0, 200.0, 100.0, 0.0));
     }
 }

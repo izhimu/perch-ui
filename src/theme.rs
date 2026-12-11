@@ -75,8 +75,17 @@ impl ThemeId {
             .map(|theme| theme.id)
     }
 
-    /// Returns the paired Light/Dark counterpart within the same theme family for 1-click topbar toggling.
-    pub const fn toggled_mode_pair(self) -> Self {
+    /// Parses a persisted theme identifier, falling back to `fallback` when missing or unrecognized.
+    pub fn from_id_or(value: Option<&str>, fallback: Self) -> Self {
+        value.and_then(Self::from_id).unwrap_or(fallback)
+    }
+
+    /// Returns the paired Light/Dark counterpart, using `app_default`'s family for dark-only themes (`OneDark`, `Nord`).
+    pub const fn toggled_mode_pair_for(self, app_default: Self) -> Self {
+        let fallback_light = match app_default {
+            Self::WaldoDark | Self::WaldoLight => Self::WaldoLight,
+            _ => Self::QuakerLight,
+        };
         match self {
             Self::WaldoDark => Self::WaldoLight,
             Self::WaldoLight => Self::WaldoDark,
@@ -88,8 +97,13 @@ impl ThemeId {
             Self::VscodeLight => Self::VscodeDark,
             Self::GithubDark => Self::GithubLight,
             Self::GithubLight => Self::GithubDark,
-            Self::OneDark | Self::Nord => Self::QuakerLight,
+            Self::OneDark | Self::Nord => fallback_light,
         }
+    }
+
+    /// Returns the paired Light/Dark counterpart within the active application's default theme family.
+    pub fn toggled_mode_pair(self) -> Self {
+        self.toggled_mode_pair_for(default_theme_id())
     }
 
     pub const fn index(self) -> usize {
@@ -128,8 +142,36 @@ impl Serialize for ThemeId {
 #[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for ThemeId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = Option::<String>::deserialize(deserializer)?;
-        Ok(raw.as_deref().and_then(Self::from_id).unwrap_or_default())
+        struct ThemeIdVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for ThemeIdVisitor {
+            type Value = ThemeId;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a theme identifier string or null")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(ThemeId::from_id_or(Some(value), default_theme_id()))
+            }
+
+            fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(default_theme_id())
+            }
+
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(default_theme_id())
+            }
+
+            fn visit_some<D2: Deserializer<'de>>(
+                self,
+                deserializer: D2,
+            ) -> Result<Self::Value, D2::Error> {
+                deserializer.deserialize_any(self)
+            }
+        }
+
+        deserializer.deserialize_any(ThemeIdVisitor)
     }
 }
 
@@ -146,6 +188,8 @@ pub struct ThemePalette {
     pub elevated: Color,
     pub input_bg: Color,
     pub input_focus_bg: Color,
+    pub hero_bg: Color,
+    pub hero_border: Color,
 
     // Borders, selection & overlays
     pub border_subtle: Color,
@@ -197,6 +241,8 @@ struct HexPaletteSpec {
     elevated: u32,
     input_bg: u32,
     input_focus_bg: u32,
+    hero_bg: Option<u32>,
+    hero_border: Option<u32>,
     border_subtle: u32,
     border: u32,
     border_strong: u32,
@@ -220,19 +266,42 @@ struct HexPaletteSpec {
     danger_active: u32,
 }
 
+const fn mix_const(a: Color, b: Color, t: f32) -> Color {
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
 const fn from_hex_spec(s: HexPaletteSpec) -> ThemePalette {
     let is_dark = matches!(s.mode, ThemeMode::Dark);
+    let background = Color::hex(s.background);
+    let surface = Color::hex(s.surface);
+    let border = Color::hex(s.border);
+    let accent = Color::hex(s.accent);
+    let hero_bg = match s.hero_bg {
+        Some(hex) => Color::hex(hex),
+        None => mix_const(if is_dark { surface } else { background }, accent, 0.065),
+    };
+    let hero_border = match s.hero_border {
+        Some(hex) => Color::hex(hex),
+        None => mix_const(border, accent, if is_dark { 0.24 } else { 0.22 }),
+    };
     ThemePalette {
         mode: s.mode,
         console_bg: Color::hex(s.console_bg),
         panel: Color::hex(s.panel),
-        background: Color::hex(s.background),
-        surface: Color::hex(s.surface),
+        background,
+        surface,
         elevated: Color::hex(s.elevated),
         input_bg: Color::hex(s.input_bg),
         input_focus_bg: Color::hex(s.input_focus_bg),
+        hero_bg,
+        hero_border,
         border_subtle: Color::hex(s.border_subtle),
-        border: Color::hex(s.border),
+        border,
         border_strong: Color::hex(s.border_strong),
         selection: Color::hex(s.selection),
         hover: Color::hex(s.hover),
@@ -285,15 +354,10 @@ impl ThemePalette {
         palette_color(self.dark_t(), light, dark)
     }
 
-    /// Returns `(hero_bg, hero_border)` for Hero cards with concentric top-right radar rings.
+    /// Returns `(hero_bg, hero_border)` for Hero cards.
     #[inline]
     pub fn hero_colors(&self) -> (Color, Color) {
-        let dt = self.dark_t();
-        let bg_base = self.background.mix(self.surface, dt);
-        (
-            bg_base.mix(self.accent, 0.065),
-            self.border.mix(self.accent, 0.22 + 0.02 * dt),
-        )
+        (self.hero_bg, self.hero_border)
     }
 
     /// Returns `(pill_bg, pill_border, pill_bar, active_icon)` for sidebar navigation capsules.
@@ -335,6 +399,8 @@ impl ThemePalette {
             elevated: self.elevated.mix(other.elevated, t),
             input_bg: self.input_bg.mix(other.input_bg, t),
             input_focus_bg: self.input_focus_bg.mix(other.input_focus_bg, t),
+            hero_bg: self.hero_bg.mix(other.hero_bg, t),
+            hero_border: self.hero_border.mix(other.hero_border, t),
             border_subtle: self.border_subtle.mix(other.border_subtle, t),
             border: self.border.mix(other.border, t),
             border_strong: self.border_strong.mix(other.border_strong, t),
@@ -411,6 +477,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0x222d35,
             input_bg: 0x141c22,
             input_focus_bg: 0x12191f,
+            hero_bg: Some(0x1a2626),
+            hero_border: Some(0x293c3c),
             border_subtle: 0x202a31,
             border: 0x26313a,
             border_strong: 0x34434e,
@@ -447,6 +515,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0xffffff,
             input_bg: 0xf8f9f5,
             input_focus_bg: 0xffffff,
+            hero_bg: Some(0xe3ede1),
+            hero_border: Some(0xd0dfcd),
             border_subtle: 0xe2e6dd,
             border: 0xd6ddd0,
             border_strong: 0xc5cfc0,
@@ -483,6 +553,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0x222e39,
             input_bg: 0x121820,
             input_focus_bg: 0x18212b,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0x232f3a,
             border: 0x2b3947,
             border_strong: 0x38495a,
@@ -519,6 +591,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0xffffff,
             input_bg: 0xffffff,
             input_focus_bg: 0xffffff,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0xdde3ea,
             border: 0xc9d2dd,
             border_strong: 0xb6c2d0,
@@ -555,6 +629,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0x30333a,
             input_bg: 0x191b1f,
             input_focus_bg: 0x212328,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0x2b2e34,
             border: 0x383b42,
             border_strong: 0x464a54,
@@ -591,6 +667,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0xffffff,
             input_bg: 0xffffff,
             input_focus_bg: 0xffffff,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0xe1e4ec,
             border: 0xcbd0dc,
             border_strong: 0xb7becd,
@@ -627,6 +705,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0x2e2f33,
             input_bg: 0x171719,
             input_focus_bg: 0x1f1f22,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0x2a2a2e,
             border: 0x3a3a3f,
             border_strong: 0x4a4a50,
@@ -663,6 +743,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0xffffff,
             input_bg: 0xffffff,
             input_focus_bg: 0xffffff,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0xe2e2e6,
             border: 0xceced4,
             border_strong: 0xbabac2,
@@ -699,6 +781,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0x1e2530,
             input_bg: 0x0d1117,
             input_focus_bg: 0x141a22,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0x212832,
             border: 0x303843,
             border_strong: 0x414b59,
@@ -735,6 +819,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0xffffff,
             input_bg: 0xffffff,
             input_focus_bg: 0xffffff,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0xe1e6eb,
             border: 0xd0d7de,
             border_strong: 0xbac3cc,
@@ -771,6 +857,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0x313640,
             input_bg: 0x1b1e24,
             input_focus_bg: 0x23272f,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0x2d323c,
             border: 0x3b414d,
             border_strong: 0x4b5261,
@@ -807,6 +895,8 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
             elevated: 0x3b4353,
             input_bg: 0x222730,
             input_focus_bg: 0x2b313d,
+            hero_bg: None,
+            hero_border: None,
             border_subtle: 0x363e4d,
             border: 0x454f62,
             border_strong: 0x546078,
@@ -832,6 +922,7 @@ pub const BUILTIN_THEMES: [ThemeDefinition; 12] = [
     },
 ];
 
+static DEFAULT_THEME_INDEX: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_THEME_INDEX: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
@@ -840,6 +931,18 @@ thread_local! {
 
 pub fn all_themes() -> &'static [ThemeDefinition] {
     &BUILTIN_THEMES
+}
+
+/// Registers the application's default `ThemeId` (used for config fallback and dark-only theme toggles).
+pub fn set_default_theme(id: ThemeId) {
+    DEFAULT_THEME_INDEX.store(id.index(), Ordering::Relaxed);
+}
+
+/// Returns the application's registered default `ThemeId`.
+#[inline]
+pub fn default_theme_id() -> ThemeId {
+    let idx = DEFAULT_THEME_INDEX.load(Ordering::Relaxed);
+    BUILTIN_THEMES.get(idx).unwrap_or(&BUILTIN_THEMES[0]).id
 }
 
 pub fn current_theme() -> &'static ThemeDefinition {
@@ -871,12 +974,16 @@ pub fn palette() -> ThemePalette {
         .unwrap_or_else(|| current_theme().palette)
 }
 
-/// Sets the target `ThemeId` and updates GPUI's `ActiveTheme` global.
-pub fn set_theme(cx: &mut App, id: ThemeId) {
+/// Clears any thread-local mid-crossfade palette and snaps the static active theme index to `id`.
+pub fn reset_theme_state(id: ThemeId) -> ThemePalette {
     ACTIVE_THEME_INDEX.store(id.index(), Ordering::Relaxed);
-    let pal = BLENDED_PALETTE
-        .with(|cell| cell.get())
-        .unwrap_or_else(|| id.palette());
+    BLENDED_PALETTE.with(|cell| cell.set(None));
+    id.palette()
+}
+
+/// Sets the target `ThemeId`, clears any stale mid-crossfade `BLENDED_PALETTE`, and updates GPUI's `ActiveTheme` global.
+pub fn set_theme(cx: &mut App, id: ThemeId) {
+    let pal = reset_theme_state(id);
     cx.set_global(ActiveTheme { id, palette: pal });
 }
 
@@ -920,7 +1027,7 @@ mod tests {
     }
 
     #[test]
-    fn theme_ids_roundtrip_and_support_legacy_aliases() {
+    fn theme_ids_roundtrip_and_support_legacy_aliases_and_app_defaults() {
         let mut ids = std::collections::HashSet::new();
         for theme in all_themes() {
             assert!(ids.insert(theme.id.as_str()));
@@ -928,9 +1035,51 @@ mod tests {
         }
         assert_eq!(ThemeId::from_id("default-dark"), Some(ThemeId::QuakerDark));
         assert_eq!(ThemeId::from_id("default-light"), Some(ThemeId::QuakerLight));
+        assert_eq!(
+            ThemeId::from_id_or(Some("unknown"), ThemeId::QuakerDark),
+            ThemeId::QuakerDark
+        );
+        assert_eq!(
+            ThemeId::from_id_or(None, ThemeId::WaldoDark),
+            ThemeId::WaldoDark
+        );
+
+        set_default_theme(ThemeId::WaldoDark);
+        assert_eq!(default_theme_id(), ThemeId::WaldoDark);
+        assert_eq!(ThemeId::OneDark.toggled_mode_pair(), ThemeId::WaldoLight);
+
+        set_default_theme(ThemeId::QuakerDark);
+        assert_eq!(default_theme_id(), ThemeId::QuakerDark);
+        assert_eq!(ThemeId::Nord.toggled_mode_pair(), ThemeId::QuakerLight);
+
         assert_eq!(ThemeId::WaldoDark.toggled_mode_pair(), ThemeId::WaldoLight);
         assert_eq!(ThemeId::QuakerDark.toggled_mode_pair(), ThemeId::QuakerLight);
         assert_eq!(ThemeId::IdeaDarcula.toggled_mode_pair(), ThemeId::IdeaLight);
+
+        // Verify authentic Waldo hero surface overrides & stale BLENDED_PALETTE cleanup
+        let (wl_hero_bg, wl_hero_border) = ThemeId::WaldoLight.palette().hero_colors();
+        assert_eq!(wl_hero_bg.to_hex(), 0xe3ede1);
+        assert_eq!(wl_hero_border.to_hex(), 0xd0dfcd);
+
+        BLENDED_PALETTE.with(|cell| cell.set(Some(ThemeId::Nord.palette())));
+        assert_eq!(palette(), ThemeId::Nord.palette());
+        let reset = reset_theme_state(ThemeId::QuakerDark);
+        assert_eq!(reset, ThemeId::QuakerDark.palette());
+        assert_eq!(palette(), ThemeId::QuakerDark.palette());
+
+        #[cfg(feature = "serde")]
+        {
+            use serde::de::{IntoDeserializer, value::Error as ValueError};
+            set_default_theme(ThemeId::QuakerDark);
+            let de_unknown: Result<ThemeId, ValueError> =
+                ThemeId::deserialize("unknown-id".into_deserializer());
+            assert_eq!(de_unknown.unwrap(), ThemeId::QuakerDark);
+
+            set_default_theme(ThemeId::WaldoDark);
+            let de_unknown_waldo: Result<ThemeId, ValueError> =
+                ThemeId::deserialize("unknown-id".into_deserializer());
+            assert_eq!(de_unknown_waldo.unwrap(), ThemeId::WaldoDark);
+        }
     }
 
     #[test]

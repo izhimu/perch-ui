@@ -105,6 +105,28 @@ pub fn set_keyboard_focus_visible(cx: &mut App, keyboard_active: bool) {
     }
 }
 
+/// Registers a global keystroke observer that enables keyboard focus rings whenever `Tab` is pressed.
+pub fn install_focus_visibility_tracker(cx: &mut App) {
+    set_keyboard_focus_visible(cx, false);
+    cx.observe_keystrokes(|event, window, cx| {
+        if event.keystroke.key.eq_ignore_ascii_case("tab") && !is_keyboard_focus_visible(cx) {
+            set_keyboard_focus_visible(cx, true);
+            window.refresh();
+        }
+    })
+    .detach();
+}
+
+/// Attaches a root mouse-down capture listener that clears keyboard `Tab` focus rings on pointer input.
+pub fn track_focus_visibility(el: gpui::Div) -> gpui::Div {
+    el.capture_any_mouse_down(|_, window, cx| {
+        if is_keyboard_focus_visible(cx) {
+            set_keyboard_focus_visible(cx, false);
+            window.refresh();
+        }
+    })
+}
+
 /// Evaluates `builder` during `request_layout` with whether keyboard `Tab` focus
 /// rings should be visible, hiding focus outlines after pointer clicks.
 pub fn with_focus_visible(
@@ -2035,6 +2057,7 @@ impl Element for SlidingSegmentedElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::ThemeId;
 
     #[test]
     fn easing_curves_settle_cleanly_at_endpoints_and_spring_overshoots() {
@@ -2054,5 +2077,35 @@ mod tests {
         assert!(ease_spring(0.65) < 1.08);
         assert!((breathe(0.0) - 0.0).abs() < 1e-6);
         assert!((breathe(0.5) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn choreographers_handle_interruption_direction_and_staggering() {
+        let dark = ThemeId::WaldoDark.palette();
+        let light = ThemeId::WaldoLight.palette();
+        let mut crossfade = PaletteCrossfade::new(dark);
+        assert_eq!(crossfade.step(dark, true), (dark, false));
+        let (first_frame, animating) = crossfade.step(light, true);
+        assert!(animating);
+        assert_eq!(first_frame, dark);
+        assert_eq!(crossfade.step(light, false), (light, false));
+
+        let mut page = PageTransition::new(0, DURATION_STANDARD, 14.0);
+        assert_eq!(page.step(0, true), (1.0, 0.0, false));
+        let (op_fwd, off_fwd, anim_fwd) = page.step(2, true);
+        assert!(anim_fwd && op_fwd < 1.0 && off_fwd > 0.0);
+        let (_, off_back, anim_back) = page.step(1, true);
+        assert!(anim_back && off_back < 0.0);
+        assert_eq!(page.step(1, false), (1.0, 0.0, false));
+
+        let mut entrance = KeyedEntrance::default();
+        assert_eq!(
+            entrance.step(Some("k1"), DURATION_AIRLOCK, true, false),
+            (1.0, false)
+        );
+        let (p_change, anim_change) = entrance.step(Some("k2"), DURATION_AIRLOCK, true, false);
+        assert!(anim_change && p_change == 0.0);
+        assert!(KeyedEntrance::staggered(0.45, 0, 4) >= KeyedEntrance::staggered(0.45, 3, 4));
+        assert_eq!(KeyedEntrance::staggered(1.0, 2, 4), 1.0);
     }
 }

@@ -318,14 +318,34 @@ impl AssetSource for PerchAssets {
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        if path == "icons" {
-            return Ok(IconName::ALL
-                .iter()
-                .filter_map(|i| i.path().strip_prefix("icons/"))
-                .map(SharedString::from)
-                .collect());
+        let normalized = path.trim_matches('/');
+        if normalized.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(Vec::new())
+        let prefix = format!("{normalized}/");
+        let mut results: Vec<SharedString> = Vec::new();
+        for &(extra_path, _) in &self.extras {
+            if let Some(rest) = extra_path.strip_prefix(&prefix)
+                && !rest.is_empty()
+                && !rest.contains('/')
+            {
+                let item = SharedString::from(rest);
+                if !results.contains(&item) {
+                    results.push(item);
+                }
+            }
+        }
+        if normalized == "icons" {
+            for &icon in IconName::ALL {
+                if let Some(rest) = icon.path().strip_prefix("icons/") {
+                    let item = SharedString::from(rest);
+                    if !results.contains(&item) {
+                        results.push(item);
+                    }
+                }
+            }
+        }
+        Ok(results)
     }
 }
 
@@ -352,10 +372,26 @@ mod tests {
 
     #[test]
     fn all_icons_load_valid_svg_markup_and_extra_assets_override() {
-        let assets = PerchAssets::new().with_extra_asset("logo.png", b"png-bytes");
+        let assets = PerchAssets::new()
+            .with_extra_asset("logo.png", b"png-bytes")
+            .with_extra_asset("icons/custom-brand.svg", b"<svg/>")
+            .with_extra_asset("icons/check.svg", b"<svg id='override'/>");
         assert_eq!(
             assets.load("logo.png").unwrap().as_deref(),
             Some(b"png-bytes".as_slice())
+        );
+        assert_eq!(
+            assets.load("icons/check.svg").unwrap().as_deref(),
+            Some(b"<svg id='override'/>".as_slice())
+        );
+        let icon_list = assets.list("icons").unwrap();
+        assert!(icon_list.contains(&SharedString::from("custom-brand.svg")));
+        assert_eq!(
+            icon_list
+                .iter()
+                .filter(|name| name.as_ref() == "check.svg")
+                .count(),
+            1
         );
         for &icon in IconName::ALL {
             let loaded = assets
