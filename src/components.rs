@@ -18,9 +18,9 @@ use crate::{
     color::{Color, palette_color},
     icons::{IconName, svg_icon},
     motion::{
-        DURATION_ACCORDION, DURATION_FAST, SegmentedAxis, animated_bool, animated_collapse,
-        animated_spring, animated_transition, ease_out_cubic, lerp, sliding_segmented,
-        spinning_icon, with_focus_visible,
+        DURATION_ACCORDION, DURATION_FAST, SegmentedAxis, SlidingSegmentedElement,
+        TransitionElement, animated_bool, animated_collapse, animated_spring, animated_transition,
+        ease_out_cubic, lerp, sliding_segmented, spinning_icon, with_focus_visible,
     },
     theme::{ThemePalette, active_palette, ui_length},
 };
@@ -921,7 +921,7 @@ pub fn sidebar_nav_track(
     id: impl Into<ElementId>,
     selected_idx: usize,
     items: Vec<AnyElement>,
-) -> impl IntoElement {
+) -> SlidingSegmentedElement {
     let (pill_bg, pill_border, pill_bar, _) = p.nav_capsule_colors();
     sliding_segmented(
         id,
@@ -1074,7 +1074,7 @@ pub fn segmented_pill_group(
     active_idx: usize,
     full_width: bool,
     items: Vec<AnyElement>,
-) -> impl IntoElement {
+) -> SlidingSegmentedElement {
     let (track_bg, track_border, active_bg, active_border) = p.segmented_pill_colors();
     sliding_segmented(
         id,
@@ -1103,6 +1103,27 @@ pub fn segmented_pill_item(
     active: bool,
     badge: Option<usize>,
     equal_flex: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    segmented_pill_item_sized(
+        p, id, label, icon, active, badge, equal_flex, 11.0, 5.5, 12.5, on_click,
+    )
+}
+
+/// Horizontal segmented pill item with explicit horizontal/vertical padding and font size
+/// (e.g. for compact 5-column narrow-window sub-navigation bars).
+#[allow(clippy::too_many_arguments)]
+pub fn segmented_pill_item_sized(
+    p: &ThemePalette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: Option<IconName>,
+    active: bool,
+    badge: Option<usize>,
+    equal_flex: bool,
+    px_pad: f32,
+    py_pad: f32,
+    font_size: f32,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let el_id: ElementId = id.into();
@@ -1137,8 +1158,8 @@ pub fn segmented_pill_item(
                 div()
                     .id(el_id)
                     .w_full()
-                    .px(ui_length(11.0))
-                    .py(ui_length(5.5))
+                    .px(ui_length(px_pad))
+                    .py(ui_length(py_pad))
                     .gap(ui_length(6.0))
                     .rounded(ui_length(7.0))
                     .flex()
@@ -1151,7 +1172,7 @@ pub fn segmented_pill_item(
                     .when_some(icon, |row, ic| row.child(svg_icon(ic, 13.5, text_color)))
                     .child(
                         div()
-                            .text_size(ui_length(12.5))
+                            .text_size(ui_length(font_size))
                             .font_weight(if active {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -1181,14 +1202,14 @@ pub fn segmented_pill_item(
         .into_any_element()
 }
 
-/// Standalone tactile `240ms` spring toggle switch (`40x22px`).
+/// Standalone tactile `240ms` spring toggle switch (`40x22px`) with keyboard `Tab` focus-ring support.
 pub fn toggle_switch(
     id: impl Into<ElementId>,
     p: &ThemePalette,
     is_on: bool,
     disabled: bool,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> TransitionElement {
     let el_id: ElementId = id.into();
     let anim_id = (el_id.clone(), "perch-switch-spring");
     let off_track = p.border_strong;
@@ -1202,31 +1223,40 @@ pub fn toggle_switch(
         let thumb = palette_color(blend_t, Color::WHITE, on_accent);
         let thumb_x = (3.0 + on_t * 18.0).clamp(1.8, 22.2);
         let on_toggle = Rc::clone(&on_toggle);
+        let switch_id = el_id.clone();
 
-        div()
-            .id(el_id.clone())
-            .flex_none()
-            .relative()
-            .w(ui_length(40.0))
-            .h(ui_length(22.0))
-            .rounded(ui_length(11.0))
-            .bg(track)
-            .when(disabled, |d| d.opacity(0.45))
-            .when(!disabled, |d| {
-                d.cursor_pointer()
-                    .on_click(move |ev, win, cx| on_toggle(ev, win, cx))
-            })
-            .child(
-                div()
-                    .absolute()
-                    .top(ui_length(3.0))
-                    .left(ui_length(thumb_x))
-                    .w(ui_length(16.0))
-                    .h(ui_length(16.0))
-                    .rounded(ui_length(8.0))
-                    .bg(thumb),
-            )
-            .into_any_element()
+        with_focus_visible(move |show_focus| {
+            let on_toggle = Rc::clone(&on_toggle);
+            div()
+                .id(switch_id)
+                .tab_index(0)
+                .when(show_focus && !disabled, |el| {
+                    el.focus(move |style| style.border_1().border_color(accent.to_hsla()))
+                })
+                .flex_none()
+                .relative()
+                .w(ui_length(40.0))
+                .h(ui_length(22.0))
+                .rounded(ui_length(11.0))
+                .bg(track)
+                .when(disabled, |d| d.opacity(0.45))
+                .when(!disabled, |d| {
+                    d.cursor_pointer()
+                        .on_click(move |ev, win, cx| on_toggle(ev, win, cx))
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .top(ui_length(3.0))
+                        .left(ui_length(thumb_x))
+                        .w(ui_length(16.0))
+                        .h(ui_length(16.0))
+                        .rounded(ui_length(8.0))
+                        .bg(thumb),
+                )
+                .into_any_element()
+        })
+        .into_any_element()
     })
 }
 
@@ -1666,7 +1696,13 @@ pub fn key_hint(
     p: &ThemePalette,
     keys: impl Into<SharedString>,
     label: impl Into<SharedString>,
-) -> impl IntoElement {
+) -> Div {
+    let border_subtle = p.border_subtle;
+    let panel = p.panel;
+    let muted = p.muted;
+    let subtle_text = p.subtle_text;
+    let keys: SharedString = keys.into();
+    let label: SharedString = label.into();
     div()
         .flex()
         .items_center()
@@ -1677,19 +1713,23 @@ pub fn key_hint(
                 .py(ui_length(1.5))
                 .rounded(ui_length(5.0))
                 .border_1()
-                .border_color(p.border_subtle.to_hsla())
-                .bg(p.panel)
+                .border_color(border_subtle.to_hsla())
+                .bg(panel)
                 .font_family("monospace")
                 .text_size(ui_length(10.5))
-                .text_color(p.muted.to_hsla())
-                .child(keys.into()),
+                .text_color(muted.to_hsla())
+                .whitespace_nowrap()
+                .child(keys),
         )
-        .child(
-            div()
-                .text_size(ui_length(11.5))
-                .text_color(p.subtle_text.to_hsla())
-                .child(label.into()),
-        )
+        .when(!label.is_empty(), |row| {
+            row.child(
+                div()
+                    .text_size(ui_length(11.5))
+                    .text_color(subtle_text.to_hsla())
+                    .whitespace_nowrap()
+                    .child(label),
+            )
+        })
 }
 
 pub fn separator_v(p: &ThemePalette) -> impl IntoElement {
@@ -1981,8 +2021,10 @@ pub fn alert_dialog_overlay(
 /// Top floating toast notification anchored at `top: 52px`.
 pub fn toast_overlay(p: &ThemePalette, message: &str, alpha: f32) -> impl IntoElement {
     let alpha = alpha.clamp(0.0, 1.0);
-    let toast_bg = p.theme_color(Color::hex(0x1f2830), p.elevated);
-    let toast_border = p.theme_color(Color::hex(0x33424f), p.border_strong);
+    let light_toast_bg = Color::hex(0x1f282e).mix(p.accent, 0.10);
+    let light_toast_border = Color::hex(0x324049).mix(p.accent, 0.18);
+    let toast_bg = p.theme_color(light_toast_bg, p.elevated);
+    let toast_border = p.theme_color(light_toast_border, p.border_strong);
     let toast_fg = Color::hex(0xf2f7f8);
     let dot_c = p.success_bright;
 
