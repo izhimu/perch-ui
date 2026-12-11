@@ -1,0 +1,2060 @@
+//! Shared domain-agnostic GPUI desktop components: Radar-Ring Hero surfaces, frameless window
+//! chrome & tiling-aware resize handles, gliding sidebar & segmented pill bars, tactile buttons,
+//! spring switches/option cards, progress bars, tooltips, and modal/alert/toast overlays.
+
+use std::{
+    cell::RefCell,
+    f32::consts::{PI, TAU},
+    rc::Rc,
+};
+
+use gpui::{
+    AnyElement, AnyView, App, BoxShadow, ClickEvent, Context, Corners, CursorStyle, Decorations,
+    Div, ElementId, FontWeight, MouseButton, PathBuilder, Pixels, ResizeEdge, SharedString,
+    Stateful, Window, WindowControlArea, canvas, div, linear_color_stop, linear_gradient, point,
+    prelude::*, px, size,
+};
+
+use crate::{
+    color::{Color, palette_color},
+    icons::{IconName, svg_icon},
+    motion::{
+        DURATION_ACCORDION, DURATION_FAST, SegmentedAxis, animated_bool, animated_collapse,
+        animated_spring, animated_transition, ease_out_cubic, lerp, sliding_segmented,
+        spinning_icon, with_focus_visible,
+    },
+    theme::{ThemePalette, active_palette, ui_length},
+};
+
+struct TooltipView {
+    text: SharedString,
+}
+
+impl Render for TooltipView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = active_palette(cx);
+        div().pt(ui_length(10.0)).pl(ui_length(6.0)).child(
+            div()
+                .px(ui_length(10.0))
+                .py(ui_length(5.0))
+                .rounded(ui_length(8.0))
+                .border_1()
+                .border_color(p.border_strong.to_hsla())
+                .bg(p.tooltip)
+                .shadow_md()
+                .text_size(ui_length(11.5))
+                .text_color(p.tooltip_foreground.to_hsla())
+                .whitespace_nowrap()
+                .child(self.text.clone()),
+        )
+    }
+}
+
+/// Builds a GPUI tooltip callback displaying a concise hover label.
+pub fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |_window, cx| {
+        let text = text.clone();
+        cx.new(move |_| TooltipView { text }).into()
+    }
+}
+
+pub fn surface_card(
+    p: &ThemePalette,
+    radius_px: f32,
+    border_color: impl Into<Color>,
+    content: impl IntoElement,
+) -> Div {
+    surface_card_inner(p, radius_px, border_color.into(), false, content)
+}
+
+pub fn surface_card_stretch(
+    p: &ThemePalette,
+    radius_px: f32,
+    border_color: impl Into<Color>,
+    content: impl IntoElement,
+) -> Div {
+    surface_card_inner(p, radius_px, border_color.into(), true, content)
+}
+
+fn surface_card_inner(
+    p: &ThemePalette,
+    radius_px: f32,
+    border_color: Color,
+    stretch_h: bool,
+    content: impl IntoElement,
+) -> Div {
+    let shadow_color = p.theme_color(
+        Color::hex_alpha(0x1a241c, 0.04),
+        Color::hex_alpha(0x000000, 0.16),
+    );
+    div()
+        .w_full()
+        .when(stretch_h, |d| d.h_full())
+        .flex()
+        .flex_col()
+        .bg(p.surface)
+        .rounded(ui_length(radius_px))
+        .border_1()
+        .border_color(border_color.to_hsla())
+        .shadow(vec![BoxShadow {
+            color: shadow_color.to_hsla(),
+            offset: point(px(0.0), px(2.0)),
+            blur_radius: px(10.0),
+            spread_radius: px(0.0),
+        }])
+        .child(content)
+}
+
+/// Returns `true` if local card coordinate `(lx, ly)` lies strictly inside a rounded rectangle
+/// `[0..w] x [0..h]` with corner radius `rad`, preventing `canvas` strokes from bleeding past rounded corners.
+#[inline]
+pub fn point_in_rounded_rect(lx: f32, ly: f32, w: f32, h: f32, rad: f32) -> bool {
+    if lx < 0.0 || lx > w || ly < 0.0 || ly > h {
+        return false;
+    }
+    let r = rad.min(w * 0.5).min(h * 0.5).max(0.0);
+    if r <= 0.0 {
+        return true;
+    }
+    let dx = if lx < r {
+        r - lx
+    } else if lx > w - r {
+        lx - (w - r)
+    } else {
+        0.0
+    };
+    let dy = if ly < r {
+        r - ly
+    } else if ly > h - r {
+        ly - (h - r)
+    } else {
+        0.0
+    };
+    dx * dx + dy * dy <= r * r
+}
+
+/// Hero surface card with a soft top-right diagonal corner halo and delicate `1.25px` fading pulse arcs
+/// (Waldo `v0.1.4` Scheme C), rendering `0%` idle wakeups when `glow_time_secs` is `None`.
+pub fn hero_card_with_glow(
+    p: &ThemePalette,
+    glow_time_secs: Option<f32>,
+    active: bool,
+    radius_px: f32,
+    content: impl IntoElement,
+) -> Div {
+    let (hero_bg, hero_border) = p.hero_colors();
+    let dt = p.dark_t();
+    let shadow_c = p.theme_color(
+        Color::hex_alpha(0x1c2b1f, 0.05),
+        Color::hex_alpha(0x000000, 0.24),
+    );
+
+    let elapsed = glow_time_secs.unwrap_or(0.0);
+    let state_mul = if active { 1.0 } else { 0.45 };
+    let breath = 0.5 + 0.5 * (elapsed * 1.1).sin();
+
+    let halo_outer = p
+        .accent
+        .alpha((lerp(0.060, 0.072, dt) + lerp(0.022, 0.024, dt) * breath) * state_mul);
+    let halo_inner = p
+        .accent
+        .alpha((lerp(0.055, 0.068, dt) + lerp(0.020, 0.022, dt) * breath) * state_mul);
+
+    let halo_outer_layer = div()
+        .absolute()
+        .inset_0()
+        .rounded(ui_length(radius_px))
+        .bg(linear_gradient(
+            224.0,
+            linear_color_stop(halo_outer.to_hsla(), 0.0),
+            linear_color_stop(Color::TRANSPARENT.to_hsla(), 0.58),
+        ));
+    let halo_inner_layer = div()
+        .absolute()
+        .inset_0()
+        .rounded(ui_length(radius_px))
+        .bg(linear_gradient(
+            224.0,
+            linear_color_stop(halo_inner.to_hsla(), 0.0),
+            linear_color_stop(Color::TRANSPARENT.to_hsla(), 0.30),
+        ));
+
+    let arc_base_color = p.accent;
+    let arc_peak_alpha = lerp(0.20, 0.24, dt);
+    let is_animating = glow_time_secs.is_some();
+
+    let pulse_arcs_canvas = canvas(
+        move |bounds, _window, _cx| bounds,
+        move |bounds, _, window, _cx| {
+            let bx = f32::from(bounds.origin.x);
+            let by = f32::from(bounds.origin.y);
+            let bw = f32::from(bounds.size.width);
+            let bh = f32::from(bounds.size.height);
+            if bw <= 1.0 || bh <= 1.0 {
+                return;
+            }
+
+            let scale = f32::from(window.rem_size()) / crate::theme::BASE_REM_SIZE;
+            let cx_local = bw - 68.0 * scale;
+            let cy_local = 26.0 * scale;
+            let period = 4.6_f32;
+            let segments = 96usize;
+            let clip_r = (radius_px * scale - 1.0).max(0.0);
+
+            for i in 0..2usize {
+                let phase = if is_animating {
+                    ((elapsed / period) + (i as f32) * 0.5).rem_euclid(1.0)
+                } else {
+                    0.28 + (i as f32) * 0.36
+                };
+                let eased_r = 1.0 - (1.0 - phase).powf(2.2);
+                let arc_r = (34.0 + eased_r * 155.0) * scale;
+                let env = (phase * PI).sin();
+                let alpha = arc_peak_alpha * env * env * state_mul;
+                if alpha < 0.004 {
+                    continue;
+                }
+
+                let mut pb = PathBuilder::stroke(px(1.25));
+                let mut pen_down = false;
+                let mut has_segments = false;
+
+                for step in 0..=segments {
+                    let angle = (step as f32 / segments as f32) * TAU;
+                    let lx = cx_local + arc_r * angle.cos();
+                    let ly = cy_local + arc_r * angle.sin();
+                    if point_in_rounded_rect(lx, ly, bw, bh, clip_r) {
+                        let pt = point(px(bx + lx), px(by + ly));
+                        if !pen_down {
+                            pb.move_to(pt);
+                            pen_down = true;
+                        } else {
+                            pb.line_to(pt);
+                            has_segments = true;
+                        }
+                    } else {
+                        pen_down = false;
+                    }
+                }
+
+                if has_segments
+                    && let Ok(path) = pb.build()
+                {
+                    window.paint_path(path, arc_base_color.alpha(alpha).to_hsla());
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
+
+    let ambient_glow_layer = div()
+        .absolute()
+        .inset_0()
+        .child(halo_outer_layer)
+        .child(halo_inner_layer)
+        .child(pulse_arcs_canvas);
+
+    div()
+        .relative()
+        .w_full()
+        .bg(hero_bg)
+        .rounded(ui_length(radius_px))
+        .border_1()
+        .border_color(hero_border.to_hsla())
+        .shadow(vec![BoxShadow {
+            color: shadow_c.to_hsla(),
+            offset: point(px(0.0), px(3.0)),
+            blur_radius: px(14.0),
+            spread_radius: px(0.0),
+        }])
+        .overflow_hidden()
+        .child(ambient_glow_layer)
+        .child(div().relative().w_full().child(content))
+}
+
+/// Hero surface card using the soft corner halo & resting pulse arcs by default.
+pub fn hero_card(p: &ThemePalette, content: impl IntoElement) -> Div {
+    hero_card_with_glow(p, None, false, p.radius_lg, content)
+}
+
+/// Hero surface card whose concentric top-right radar rings breathe gently (`radar_breath` in `0.0..=1.0`)
+/// when active and window-focused.
+pub fn hero_card_with_pulse(
+    p: &ThemePalette,
+    radar_breath: f32,
+    radius_px: f32,
+    content: impl IntoElement,
+) -> Div {
+    let (hero_bg, hero_border) = p.hero_colors();
+    let dt = p.dark_t();
+    let inner_alpha = lerp(0.060, 0.052, dt);
+    let outer_alpha = lerp(0.042, 0.036, dt);
+    let ring_inner = p.accent.alpha(inner_alpha);
+    let ring_outer = p.accent.alpha(outer_alpha);
+    let shadow_c = p.theme_color(
+        Color::hex_alpha(0x1c2b1f, 0.05),
+        Color::hex_alpha(0x000000, 0.24),
+    );
+    let r_in = 72.0 + radar_breath * 2.8;
+    let r_out = 132.0 + radar_breath * 4.6;
+
+    let radar_canvas = canvas(
+        move |bounds, _window, _cx| bounds,
+        move |bounds, _, window, _cx| {
+            let cx_pt = f32::from(bounds.origin.x) + f32::from(bounds.size.width) - 88.0;
+            let cy_pt = f32::from(bounds.origin.y) + 20.0;
+            let segments = 64usize;
+            for (r, color) in [(r_in, ring_inner), (r_out, ring_outer)] {
+                let mut pb = PathBuilder::stroke(px(20.0));
+                for step in 0..=segments {
+                    let angle = (step as f32 / segments as f32) * TAU;
+                    let pt = point(
+                        px(cx_pt + r * angle.cos()),
+                        px(cy_pt + r * angle.sin()),
+                    );
+                    if step == 0 {
+                        pb.move_to(pt);
+                    } else {
+                        pb.line_to(pt);
+                    }
+                }
+                pb.close();
+                if let Ok(path) = pb.build() {
+                    window.paint_path(path, color.to_hsla());
+                }
+            }
+        },
+    )
+    .w(px(370.0))
+    .h(px(195.0))
+    .absolute()
+    .top_0()
+    .right_0();
+
+    div()
+        .relative()
+        .w_full()
+        .bg(hero_bg)
+        .rounded(ui_length(radius_px))
+        .border_1()
+        .border_color(hero_border.to_hsla())
+        .shadow(vec![BoxShadow {
+            color: shadow_c.to_hsla(),
+            offset: point(px(0.0), px(3.0)),
+            blur_radius: px(14.0),
+            spread_radius: px(0.0),
+        }])
+        .overflow_hidden()
+        .child(radar_canvas)
+        .child(div().relative().w_full().child(content))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowChromeTone {
+    Standard,
+    Airlock,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WindowChromeLabels {
+    pub minimize: &'static str,
+    pub maximize: &'static str,
+    pub restore: &'static str,
+    pub close: &'static str,
+}
+
+impl WindowChromeLabels {
+    pub const ZH: Self = Self {
+        minimize: "最小化",
+        maximize: "最大化",
+        restore: "向下还原",
+        close: "关闭",
+    };
+
+    pub const EN: Self = Self {
+        minimize: "Minimize",
+        maximize: "Maximize",
+        restore: "Restore",
+        close: "Close",
+    };
+}
+
+impl Default for WindowChromeLabels {
+    fn default() -> Self {
+        Self::ZH
+    }
+}
+
+/// Unified cross-platform window control trio (Minimize, Maximize/Restore, `#e04f54` Close).
+pub fn window_controls(
+    p: &ThemePalette,
+    tone: WindowChromeTone,
+    labels: WindowChromeLabels,
+    focused: bool,
+    maximized: bool,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let (idle_fg, hover_fg, neutral_hover_bg) = match tone {
+        WindowChromeTone::Airlock => (
+            if focused {
+                Color::hex(0xa2b8ab)
+            } else {
+                Color::hex(0x748a7d)
+            },
+            Color::hex(0xf0f8f3),
+            Color::hex_alpha(0xd3ecce, 0.10),
+        ),
+        WindowChromeTone::Standard => (
+            if focused {
+                p.muted.mix(p.text, 0.35)
+            } else {
+                p.subtle_text
+            },
+            p.text,
+            p.theme_color(
+                Color::hex_alpha(0x0f1a14, 0.075),
+                Color::hex_alpha(0xffffff, 0.08),
+            ),
+        ),
+    };
+    let close_hover_bg = Color::hex(0xe04f54);
+    let (max_icon, max_tip) = if maximized {
+        (IconName::WinRestore, labels.restore)
+    } else {
+        (IconName::WinMax, labels.maximize)
+    };
+
+    div()
+        .flex()
+        .items_center()
+        .gap(ui_length(2.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .child(single_window_control_btn(
+            "perch-win-min",
+            "perch-grp-min",
+            WindowControlArea::Min,
+            IconName::WinMin,
+            labels.minimize,
+            idle_fg,
+            hover_fg,
+            neutral_hover_bg,
+            |_, window, _| window.minimize_window(),
+        ))
+        .child(single_window_control_btn(
+            "perch-win-max",
+            "perch-grp-max",
+            WindowControlArea::Max,
+            max_icon,
+            max_tip,
+            idle_fg,
+            hover_fg,
+            neutral_hover_bg,
+            |_, window, _| window.zoom_window(),
+        ))
+        .child(single_window_control_btn(
+            "perch-win-close",
+            "perch-grp-close",
+            WindowControlArea::Close,
+            IconName::WinClose,
+            labels.close,
+            idle_fg,
+            Color::WHITE,
+            close_hover_bg,
+            on_close,
+        ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn single_window_control_btn(
+    id: &'static str,
+    group_name: &'static str,
+    area: WindowControlArea,
+    icon: IconName,
+    tooltip_label: &'static str,
+    idle_fg: Color,
+    hover_fg: Color,
+    hover_bg: Color,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let active_bg = hover_bg.mix(Color::BLACK, 0.16);
+    div()
+        .id(id)
+        .group(group_name)
+        .w(ui_length(34.0))
+        .h(ui_length(28.0))
+        .rounded(ui_length(7.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .window_control_area(area)
+        .tooltip(text_tooltip(tooltip_label))
+        .hover(move |s| s.bg(hover_bg))
+        .active(move |s| s.bg(active_bg))
+        .on_click(on_click)
+        .child(
+            gpui::svg()
+                .path(icon.path())
+                .w(ui_length(12.0))
+                .h(ui_length(12.0))
+                .flex_none()
+                .text_color(idle_fg.to_hsla())
+                .group_hover(group_name, move |s| s.text_color(hover_fg.to_hsla())),
+        )
+}
+
+const WINDOW_RESIZE_EDGE_THICKNESS: Pixels = px(5.0);
+const WINDOW_RESIZE_CORNER_SIZE: Pixels = px(10.0);
+
+pub fn window_corner_radii_from_state(
+    decorations: Decorations,
+    maximized: bool,
+    fullscreen: bool,
+    base_radius: f32,
+) -> Corners<Pixels> {
+    if maximized || fullscreen || base_radius <= 0.0 {
+        return Corners::all(px(0.0));
+    }
+    let Decorations::Client { tiling } = decorations else {
+        return Corners::all(px(0.0));
+    };
+    Corners {
+        top_left: px(if tiling.top || tiling.left {
+            0.0
+        } else {
+            base_radius
+        }),
+        top_right: px(if tiling.top || tiling.right {
+            0.0
+        } else {
+            base_radius
+        }),
+        bottom_right: px(if tiling.bottom || tiling.right {
+            0.0
+        } else {
+            base_radius
+        }),
+        bottom_left: px(if tiling.bottom || tiling.left {
+            0.0
+        } else {
+            base_radius
+        }),
+    }
+}
+
+pub fn window_corner_radii(window: &Window, base_radius: f32) -> Corners<Pixels> {
+    window_corner_radii_from_state(
+        window.window_decorations(),
+        window.is_maximized(),
+        window.is_fullscreen(),
+        base_radius,
+    )
+}
+
+pub fn inner_window_corner_radii(window: &Window, base_radius: f32) -> Corners<Pixels> {
+    window_corner_radii_from_state(
+        window.window_decorations(),
+        window.is_maximized(),
+        window.is_fullscreen(),
+        (base_radius - 1.0).max(0.0),
+    )
+}
+
+pub fn apply_corners(el: Div, corners: Corners<Pixels>) -> Div {
+    el.rounded_tl(corners.top_left)
+        .rounded_tr(corners.top_right)
+        .rounded_br(corners.bottom_right)
+        .rounded_bl(corners.bottom_left)
+}
+
+pub fn apply_stateful_corners(el: Stateful<Div>, corners: Corners<Pixels>) -> Stateful<Div> {
+    el.rounded_tl(corners.top_left)
+        .rounded_tr(corners.top_right)
+        .rounded_br(corners.bottom_right)
+        .rounded_bl(corners.bottom_left)
+}
+
+pub fn active_window_resize_edges(
+    decorations: Decorations,
+    maximized: bool,
+    fullscreen: bool,
+) -> Vec<ResizeEdge> {
+    if maximized || fullscreen {
+        return Vec::new();
+    }
+    let Decorations::Client { tiling } = decorations else {
+        return Vec::new();
+    };
+    let mut edges = Vec::with_capacity(8);
+    if !tiling.top {
+        edges.push(ResizeEdge::Top);
+    }
+    if !tiling.bottom {
+        edges.push(ResizeEdge::Bottom);
+    }
+    if !tiling.left {
+        edges.push(ResizeEdge::Left);
+    }
+    if !tiling.right {
+        edges.push(ResizeEdge::Right);
+    }
+    if !tiling.top && !tiling.left {
+        edges.push(ResizeEdge::TopLeft);
+    }
+    if !tiling.top && !tiling.right {
+        edges.push(ResizeEdge::TopRight);
+    }
+    if !tiling.bottom && !tiling.left {
+        edges.push(ResizeEdge::BottomLeft);
+    }
+    if !tiling.bottom && !tiling.right {
+        edges.push(ResizeEdge::BottomRight);
+    }
+    edges
+}
+
+pub fn resize_edge_cursor(edge: ResizeEdge) -> CursorStyle {
+    match edge {
+        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
+        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
+        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+    }
+}
+
+pub fn window_resize_handles(window: &Window) -> Vec<AnyElement> {
+    active_window_resize_edges(
+        window.window_decorations(),
+        window.is_maximized(),
+        window.is_fullscreen(),
+    )
+    .into_iter()
+    .map(|edge| {
+        let base = div()
+            .absolute()
+            .occlude()
+            .cursor(resize_edge_cursor(edge))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.start_window_resize(edge);
+                cx.stop_propagation();
+            });
+        let positioned = match edge {
+            ResizeEdge::Top => base
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(WINDOW_RESIZE_EDGE_THICKNESS),
+            ResizeEdge::Bottom => base
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(WINDOW_RESIZE_EDGE_THICKNESS),
+            ResizeEdge::Left => base
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(WINDOW_RESIZE_EDGE_THICKNESS),
+            ResizeEdge::Right => base
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(WINDOW_RESIZE_EDGE_THICKNESS),
+            ResizeEdge::TopLeft => base
+                .top_0()
+                .left_0()
+                .w(WINDOW_RESIZE_CORNER_SIZE)
+                .h(WINDOW_RESIZE_CORNER_SIZE),
+            ResizeEdge::TopRight => base
+                .top_0()
+                .right_0()
+                .w(WINDOW_RESIZE_CORNER_SIZE)
+                .h(WINDOW_RESIZE_CORNER_SIZE),
+            ResizeEdge::BottomLeft => base
+                .bottom_0()
+                .left_0()
+                .w(WINDOW_RESIZE_CORNER_SIZE)
+                .h(WINDOW_RESIZE_CORNER_SIZE),
+            ResizeEdge::BottomRight => base
+                .bottom_0()
+                .right_0()
+                .w(WINDOW_RESIZE_CORNER_SIZE)
+                .h(WINDOW_RESIZE_CORNER_SIZE),
+        };
+        positioned.into_any_element()
+    })
+    .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonVariant {
+    Primary,
+    Outline,
+    Ghost,
+    Danger,
+    Success,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonSize {
+    Normal,
+    Small,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn button(
+    id: impl Into<ElementId>,
+    p: &ThemePalette,
+    label: impl Into<SharedString>,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    icon_start: Option<IconName>,
+    icon_only: bool,
+    disabled: bool,
+    tooltip: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    button_with_spinner(
+        id, p, label, variant, size, icon_start, false, icon_only, disabled, tooltip, on_click,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn button_with_spinner(
+    id: impl Into<ElementId>,
+    p: &ThemePalette,
+    label: impl Into<SharedString>,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    icon_start: Option<IconName>,
+    spin_start_icon: bool,
+    icon_only: bool,
+    disabled: bool,
+    tooltip: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let el_id: ElementId = id.into();
+    let spin_id = (el_id.clone(), "perch-btn-spin");
+    let (h, px_pad, font_size, icon_sz, radius) = match size {
+        ButtonSize::Normal => (36.0, 14.0, 13.0, 14.5, p.radius),
+        ButtonSize::Small => (30.0, 11.0, 12.0, 13.5, p.radius_sm + 1.0),
+    };
+    let (bg, hover_bg, press_bg, border, fg, weight) = match variant {
+        ButtonVariant::Primary => (
+            p.accent,
+            p.accent_hover,
+            p.accent_active,
+            None,
+            p.on_accent,
+            FontWeight::SEMIBOLD,
+        ),
+        ButtonVariant::Outline => {
+            let base_bg = p.surface;
+            let hov = p.hover;
+            let act = hov.mix(p.border_strong, 0.28);
+            (
+                base_bg,
+                hov,
+                act,
+                Some(p.border_strong.mix(p.border, 0.45)),
+                p.text,
+                FontWeight::MEDIUM,
+            )
+        }
+        ButtonVariant::Ghost => {
+            let hov = p.theme_color(
+                Color::hex_alpha(0x09090b, 0.055),
+                Color::hex_alpha(0xffffff, 0.065),
+            );
+            let act = p.theme_color(
+                Color::hex_alpha(0x09090b, 0.10),
+                Color::hex_alpha(0xffffff, 0.11),
+            );
+            (
+                Color::TRANSPARENT,
+                hov,
+                act,
+                None,
+                p.muted,
+                FontWeight::MEDIUM,
+            )
+        }
+        ButtonVariant::Danger => (
+            p.danger,
+            p.danger_hover,
+            p.danger_active,
+            None,
+            p.on_danger,
+            FontWeight::SEMIBOLD,
+        ),
+        ButtonVariant::Success => (
+            p.success,
+            p.success_bright,
+            p.success.mix(Color::BLACK, 0.14),
+            None,
+            p.on_accent,
+            FontWeight::SEMIBOLD,
+        ),
+    };
+
+    let focus_ring = p.accent;
+    let label_str: SharedString = label.into();
+    let on_click = Rc::new(on_click);
+
+    with_focus_visible(move |show_focus| {
+        let on_click = Rc::clone(&on_click);
+        div()
+            .id(el_id)
+            .tab_index(0)
+            .flex_none()
+            .when(icon_only, |d| d.w(ui_length(h)))
+            .when(!icon_only, |d| d.px(ui_length(px_pad)))
+            .h(ui_length(h))
+            .gap(ui_length(6.5))
+            .rounded(ui_length(radius))
+            .bg(bg)
+            .when_some(border, |d, bc| d.border_1().border_color(bc.to_hsla()))
+            .when(show_focus && !disabled, |d| {
+                d.focus(move |style| style.border_1().border_color(focus_ring.to_hsla()))
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(disabled, |d| d.opacity(0.45))
+            .when(!disabled, |d| {
+                d.cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .active(move |s| s.bg(press_bg))
+                    .on_click(move |ev, win, cx| on_click(ev, win, cx))
+            })
+            .when_some(tooltip, |d, tip| d.tooltip(text_tooltip(tip)))
+            .when_some(icon_start, |d, ic| {
+                if spin_start_icon {
+                    d.child(spinning_icon(spin_id, true, ic.path(), icon_sz, fg))
+                } else {
+                    d.child(svg_icon(ic, icon_sz, fg))
+                }
+            })
+            .when(!icon_only, |d| {
+                d.child(
+                    div()
+                        .text_size(ui_length(font_size))
+                        .font_weight(weight)
+                        .text_color(fg.to_hsla())
+                        .whitespace_nowrap()
+                        .child(label_str),
+                )
+            })
+            .into_any_element()
+    })
+}
+
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    p: &ThemePalette,
+    icon: IconName,
+    tooltip: Option<SharedString>,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    button(
+        id,
+        p,
+        "",
+        ButtonVariant::Ghost,
+        ButtonSize::Small,
+        Some(icon),
+        true,
+        disabled,
+        tooltip,
+        on_click,
+    )
+}
+
+pub fn inline_link(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    color: impl Into<Color>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let color = color.into();
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .px(ui_length(5.0))
+        .py(ui_length(2.0))
+        .rounded(ui_length(6.0))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(color.alpha(0.10)))
+        .active(move |s| s.bg(color.alpha(0.18)))
+        .on_click(on_click)
+        .child(
+            div()
+                .text_size(ui_length(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color.to_hsla())
+                .whitespace_nowrap()
+                .child(label),
+        )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavBadgeTone {
+    Accent,
+    Success,
+    Amber,
+}
+
+/// Vertical sidebar navigation track with a gliding active capsule and glowing `3x18px` left accent bar.
+pub fn sidebar_nav_track(
+    p: &ThemePalette,
+    id: impl Into<ElementId>,
+    selected_idx: usize,
+    items: Vec<AnyElement>,
+) -> impl IntoElement {
+    let (pill_bg, pill_border, pill_bar, _) = p.nav_capsule_colors();
+    sliding_segmented(
+        id,
+        selected_idx,
+        SegmentedAxis::Vertical,
+        Color::TRANSPARENT,
+        Color::TRANSPARENT,
+        0.0,
+        pill_bg,
+        pill_border,
+        11.0,
+        Some(pill_bar),
+        true,
+        0.0,
+        4.0,
+        items,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sidebar_nav_item(
+    p: &ThemePalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    icon: IconName,
+    active: bool,
+    badge: Option<(String, NavBadgeTone)>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let (_, _, _, active_icon) = p.nav_capsule_colors();
+    let idle_icon = p.muted;
+    let idle_text = p.muted;
+    let active_text = p.text;
+    let accent = p.accent;
+    let success = p.success;
+    let success_bright = p.success_bright;
+    let hover_bg = p.theme_color(
+        Color::hex_alpha(0x09090b, 0.045),
+        Color::hex_alpha(0xffffff, 0.048),
+    );
+    let press_bg = p.theme_color(
+        Color::hex_alpha(0x09090b, 0.075),
+        Color::hex_alpha(0xffffff, 0.08),
+    );
+    let label: SharedString = label.into();
+    let on_click = Rc::new(on_click);
+
+    animated_bool(
+        (ElementId::from("perch_sidebar_item_t"), id),
+        active,
+        DURATION_FAST,
+        ease_out_cubic,
+        move |item_t| {
+            let icon_color = palette_color(item_t, idle_icon, active_icon);
+            let text_color = palette_color(item_t, idle_text, active_text);
+            let on_click = Rc::clone(&on_click);
+            let badge = badge.clone();
+            let label = label.clone();
+
+            with_focus_visible(move |show_focus| {
+                let on_click = Rc::clone(&on_click);
+                div()
+                    .id(id)
+                    .tab_index(0)
+                    .w_full()
+                    .h(ui_length(39.0))
+                    .pr(ui_length(10.5))
+                    .rounded(ui_length(11.0))
+                    .border_1()
+                    .border_color(Color::TRANSPARENT.to_hsla())
+                    .when(show_focus, |el| {
+                        el.focus(move |s| s.border_color(accent.to_hsla()))
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .hover(move |s| if active { s } else { s.bg(hover_bg) })
+                    .active(move |s| s.bg(press_bg))
+                    .on_click(move |ev, win, cx| on_click(ev, win, cx))
+                    .child(
+                        div()
+                            .pl(ui_length(4.5))
+                            .flex()
+                            .items_center()
+                            .gap(ui_length(8.5))
+                            .min_w_0()
+                            .child(div().w(ui_length(3.0)).h(ui_length(18.0)).flex_none())
+                            .child(
+                                div()
+                                    .relative()
+                                    .left(ui_length(item_t * 1.5))
+                                    .flex()
+                                    .items_center()
+                                    .gap(ui_length(9.5))
+                                    .min_w_0()
+                                    .child(svg_icon(icon, 15.5, icon_color))
+                                    .child(
+                                        div()
+                                            .text_size(ui_length(13.0))
+                                            .font_weight(if active {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::MEDIUM
+                                            })
+                                            .text_color(text_color.to_hsla())
+                                            .truncate()
+                                            .child(label),
+                                    ),
+                            ),
+                    )
+                    .when_some(badge, |row, (text, tone)| {
+                        let (b_bg, b_fg) = match tone {
+                            NavBadgeTone::Amber => (Color::hex(0xd99b3e), Color::hex(0x1a1308)),
+                            NavBadgeTone::Success => (success.alpha(0.18), success_bright),
+                            NavBadgeTone::Accent => (accent.alpha(0.16), accent),
+                        };
+                        row.child(
+                            div()
+                                .min_w(ui_length(20.0))
+                                .h(ui_length(19.0))
+                                .px(ui_length(6.0))
+                                .rounded(ui_length(6.0))
+                                .bg(b_bg)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .font_family("monospace")
+                                .text_size(ui_length(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(b_fg.to_hsla())
+                                .child(text),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .into_any_element()
+        },
+    )
+    .into_any_element()
+}
+
+/// Horizontal gliding segmented pill group (`full_width = true` for equal columns, `false` for compact inline bars).
+pub fn segmented_pill_group(
+    p: &ThemePalette,
+    id: impl Into<ElementId>,
+    active_idx: usize,
+    full_width: bool,
+    items: Vec<AnyElement>,
+) -> impl IntoElement {
+    let (track_bg, track_border, active_bg, active_border) = p.segmented_pill_colors();
+    sliding_segmented(
+        id,
+        active_idx,
+        SegmentedAxis::Horizontal,
+        track_bg,
+        track_border,
+        10.0,
+        active_bg,
+        active_border,
+        7.0,
+        None,
+        full_width,
+        3.5,
+        3.5,
+        items,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn segmented_pill_item(
+    p: &ThemePalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    icon: Option<IconName>,
+    active: bool,
+    badge: Option<usize>,
+    equal_flex: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let hover_bg = p.theme_color(
+        Color::hex_alpha(0x09090b, 0.04),
+        Color::hex_alpha(0xffffff, 0.045),
+    );
+    let press_bg = p.theme_color(
+        Color::hex_alpha(0x09090b, 0.075),
+        Color::hex_alpha(0xffffff, 0.085),
+    );
+    let muted_fg = p.muted;
+    let active_fg = p.text;
+    let warn_c = p.warning;
+    let label: SharedString = label.into();
+    let on_click = Rc::new(on_click);
+
+    div()
+        .when(equal_flex, |d| d.flex_1().min_w_0())
+        .child(animated_bool(
+            (ElementId::from("perch_pill_item_t"), id),
+            active,
+            DURATION_FAST,
+            ease_out_cubic,
+            move |item_t| {
+                let text_color = palette_color(item_t, muted_fg, active_fg);
+                let on_click = Rc::clone(&on_click);
+                let label = label.clone();
+
+                div()
+                    .id(id)
+                    .w_full()
+                    .px(ui_length(11.0))
+                    .py(ui_length(5.5))
+                    .gap(ui_length(6.0))
+                    .rounded(ui_length(7.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| if active { s } else { s.bg(hover_bg) })
+                    .active(move |s| s.bg(press_bg))
+                    .on_click(move |ev, win, cx| on_click(ev, win, cx))
+                    .when_some(icon, |row, ic| row.child(svg_icon(ic, 13.5, text_color)))
+                    .child(
+                        div()
+                            .text_size(ui_length(12.5))
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(text_color.to_hsla())
+                            .whitespace_nowrap()
+                            .child(label),
+                    )
+                    .when_some(badge, |row, count| {
+                        row.child(
+                            div()
+                                .px(ui_length(5.5))
+                                .py(ui_length(1.0))
+                                .rounded(ui_length(6.0))
+                                .bg(warn_c)
+                                .font_family("monospace")
+                                .text_size(ui_length(10.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(Color::hex(0x1a1308).to_hsla())
+                                .child(format!("{count}")),
+                        )
+                    })
+                    .into_any_element()
+            },
+        ))
+        .into_any_element()
+}
+
+/// Standalone tactile `240ms` spring toggle switch (`40x22px`).
+pub fn toggle_switch(
+    id: impl Into<ElementId>,
+    p: &ThemePalette,
+    is_on: bool,
+    disabled: bool,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let el_id: ElementId = id.into();
+    let anim_id = (el_id.clone(), "perch-switch-spring");
+    let off_track = p.border_strong;
+    let accent = p.accent;
+    let on_accent = p.on_accent;
+    let on_toggle = Rc::new(on_toggle);
+
+    animated_spring(anim_id, is_on, move |on_t| {
+        let blend_t = on_t.clamp(0.0, 1.0);
+        let track = palette_color(blend_t, off_track, accent);
+        let thumb = palette_color(blend_t, Color::WHITE, on_accent);
+        let thumb_x = (3.0 + on_t * 18.0).clamp(1.8, 22.2);
+        let on_toggle = Rc::clone(&on_toggle);
+
+        div()
+            .id(el_id.clone())
+            .flex_none()
+            .relative()
+            .w(ui_length(40.0))
+            .h(ui_length(22.0))
+            .rounded(ui_length(11.0))
+            .bg(track)
+            .when(disabled, |d| d.opacity(0.45))
+            .when(!disabled, |d| {
+                d.cursor_pointer()
+                    .on_click(move |ev, win, cx| on_toggle(ev, win, cx))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(ui_length(3.0))
+                    .left(ui_length(thumb_x))
+                    .w(ui_length(16.0))
+                    .h(ui_length(16.0))
+                    .rounded(ui_length(8.0))
+                    .bg(thumb),
+            )
+            .into_any_element()
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToggleBadgeTone {
+    Accent,
+    Success,
+    Amber,
+}
+
+/// Structured option toggle card with spring-animated pill switch, optional badge,
+/// description text, and smooth natural-height expandable drawer body when switched ON.
+#[allow(clippy::too_many_arguments)]
+pub fn toggle_option_card(
+    p: &ThemePalette,
+    id: &'static str,
+    is_on: bool,
+    title: impl Into<SharedString>,
+    badge: Option<(SharedString, ToggleBadgeTone)>,
+    description: impl Into<SharedString>,
+    expanded_body: Option<AnyElement>,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let idle_bg = p.panel.mix(p.surface, 0.5);
+    let active_bg = p.surface.mix(p.accent, 0.08);
+    let idle_border = p.border;
+    let active_border = p.border.mix(p.accent, 0.42);
+    let hover_bg = p.theme_color(
+        Color::hex_alpha(0x09090b, 0.028),
+        Color::hex_alpha(0xffffff, 0.03),
+    );
+    let press_bg = p.theme_color(
+        Color::hex_alpha(0x09090b, 0.055),
+        Color::hex_alpha(0xffffff, 0.055),
+    );
+    let off_track = p.border_strong;
+    let accent = p.accent;
+    let on_accent = p.on_accent;
+    let success = p.success;
+    let success_bright = p.success_bright;
+    let warning = p.warning;
+    let fg = p.text;
+    let muted_fg = p.muted;
+    let title: SharedString = title.into();
+    let description: SharedString = description.into();
+    let on_toggle = Rc::new(on_toggle);
+    let has_expanded = expanded_body.is_some();
+    let expanded_cell = Rc::new(RefCell::new(expanded_body));
+
+    animated_spring(
+        (ElementId::from("perch_toggle_card_spring"), id),
+        is_on,
+        move |on_t| {
+            let blend_t = on_t.clamp(0.0, 1.0);
+            let card_bg = palette_color(blend_t, idle_bg, active_bg);
+            let card_border = palette_color(blend_t, idle_border, active_border);
+            let switch_track = palette_color(blend_t, off_track, accent);
+            let switch_thumb = palette_color(blend_t, Color::WHITE, on_accent);
+            let thumb_x = (3.0 + on_t * 18.0).clamp(1.8, 22.2);
+            let on_toggle = Rc::clone(&on_toggle);
+            let expanded_el = expanded_cell.borrow_mut().take();
+            let header_round_bottom = !has_expanded || (!is_on && blend_t <= 0.01);
+            let badge = badge.clone();
+            let title = title.clone();
+            let description = description.clone();
+
+            div()
+                .w_full()
+                .rounded(ui_length(12.0))
+                .bg(card_bg)
+                .border_1()
+                .border_color(card_border.to_hsla())
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id(id)
+                        .w_full()
+                        .px(ui_length(15.0))
+                        .py(ui_length(13.0))
+                        .gap(ui_length(14.0))
+                        .rounded_t(ui_length(11.0))
+                        .when(header_round_bottom, |d| d.rounded_b(ui_length(11.0)))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .active(move |s| s.bg(press_bg))
+                        .on_click(move |ev, win, cx| on_toggle(ev, win, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(ui_length(4.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(ui_length(8.0))
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .text_size(ui_length(13.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(fg.to_hsla())
+                                                .child(title),
+                                        )
+                                        .when_some(badge, |row, (badge_text, tone)| {
+                                            let (b_bg, b_fg) = match tone {
+                                                ToggleBadgeTone::Accent => {
+                                                    (accent.alpha(0.16), accent)
+                                                }
+                                                ToggleBadgeTone::Success => {
+                                                    (success.alpha(0.18), success_bright)
+                                                }
+                                                ToggleBadgeTone::Amber => {
+                                                    (warning.alpha(0.18), warning)
+                                                }
+                                            };
+                                            row.child(
+                                                div()
+                                                    .px(ui_length(7.0))
+                                                    .py(ui_length(2.0))
+                                                    .rounded(ui_length(5.0))
+                                                    .bg(b_bg)
+                                                    .text_size(ui_length(10.5))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(b_fg.to_hsla())
+                                                    .child(badge_text),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(ui_length(12.0))
+                                        .line_height(ui_length(18.0))
+                                        .text_color(muted_fg.to_hsla())
+                                        .child(description),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .relative()
+                                .w(ui_length(40.0))
+                                .h(ui_length(22.0))
+                                .rounded(ui_length(11.0))
+                                .bg(switch_track)
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(ui_length(3.0))
+                                        .left(ui_length(thumb_x))
+                                        .w(ui_length(16.0))
+                                        .h(ui_length(16.0))
+                                        .rounded(ui_length(8.0))
+                                        .bg(switch_thumb),
+                                ),
+                        ),
+                )
+                .when_some(expanded_el, |card, body| {
+                    card.child(animated_collapse(
+                        (ElementId::from("perch_toggle_card_drawer"), id),
+                        is_on,
+                        DURATION_ACCORDION,
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div().w_full().px(ui_length(15.0)).child(
+                                    div()
+                                        .w_full()
+                                        .h(px(1.0))
+                                        .bg(card_border.alpha(0.65)),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .px(ui_length(15.0))
+                                    .pt(ui_length(11.0))
+                                    .pb(ui_length(13.0))
+                                    .gap(ui_length(6.0))
+                                    .flex()
+                                    .flex_col()
+                                    .child(body),
+                            ),
+                    ))
+                })
+                .into_any_element()
+        },
+    )
+}
+
+/// Spring-animated radio selection card with title and subtitle.
+pub fn radio_option_card(
+    p: &ThemePalette,
+    id: &'static str,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let dt = p.dark_t();
+    let idle_bg = p.surface;
+    let sel_bg = p.surface.mix(p.accent, 0.11);
+    let idle_hover = p.hover;
+    let sel_hover = sel_bg.mix(p.accent, 0.05);
+    let idle_border = p.border;
+    let sel_border = p.border.mix(p.accent, 0.55);
+    let sel_title = p.accent.mix(p.text, 0.25);
+    let idle_ring = p.subtle_text;
+    let sel_ring = p.accent;
+    let fg = p.text;
+    let muted_fg = p.muted;
+    let title: SharedString = title.into();
+    let subtitle: SharedString = subtitle.into();
+    let on_click = Rc::new(on_click);
+
+    animated_spring(
+        (ElementId::from("perch_radio_card_spring"), id),
+        selected,
+        move |sel_t| {
+            let blend_t = sel_t.clamp(0.0, 1.0);
+            let bg = palette_color(blend_t, idle_bg, sel_bg);
+            let hover_bg = palette_color(blend_t, idle_hover, sel_hover);
+            let press_bg = hover_bg.mix(Color::BLACK, lerp(0.06, 0.14, dt));
+            let border_c = palette_color(blend_t, idle_border, sel_border);
+            let title_c = palette_color(blend_t, fg, sel_title);
+            let ring_c = palette_color(blend_t, idle_ring, sel_ring);
+            let dot_d = (8.0 * sel_t).clamp(0.0, 9.6);
+            let on_click = Rc::clone(&on_click);
+            let title = title.clone();
+            let subtitle = subtitle.clone();
+
+            div()
+                .id(id)
+                .w_full()
+                .px(ui_length(16.0))
+                .py(ui_length(14.0))
+                .gap(ui_length(13.0))
+                .rounded(ui_length(15.0))
+                .bg(bg)
+                .border(px(lerp(1.0, 1.5, blend_t)))
+                .border_color(border_c.to_hsla())
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(press_bg))
+                .on_click(move |ev, win, cx| on_click(ev, win, cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(ui_length(18.0))
+                        .h(ui_length(18.0))
+                        .rounded_full()
+                        .border(px(lerp(1.5, 1.8, blend_t)))
+                        .border_color(ring_c.to_hsla())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(sel_t > 0.02, |ring| {
+                            ring.child(
+                                div()
+                                    .w(ui_length(dot_d))
+                                    .h(ui_length(dot_d))
+                                    .rounded_full()
+                                    .bg(ring_c.alpha(blend_t)),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(ui_length(3.0))
+                        .child(
+                            div()
+                                .text_size(ui_length(13.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(title_c.to_hsla())
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(ui_length(12.0))
+                                .text_color(muted_fg.to_hsla())
+                                .child(subtitle),
+                        ),
+                )
+                .into_any_element()
+        },
+    )
+}
+
+pub fn toggle_chip(
+    p: &ThemePalette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let (chip_bg, chip_border, chip_fg) = if enabled {
+        (
+            p.surface.mix(p.accent, 0.16),
+            p.border.mix(p.accent, 0.45),
+            p.accent,
+        )
+    } else {
+        (p.panel, p.border, p.muted)
+    };
+    let hover_bg = chip_bg.mix(p.text, 0.06);
+    let press_bg = chip_bg.mix(p.text, 0.12);
+    let label: SharedString = label.into();
+
+    div()
+        .id(id)
+        .px(ui_length(8.0))
+        .py(ui_length(3.0))
+        .gap(ui_length(4.0))
+        .rounded(ui_length(7.0))
+        .bg(chip_bg)
+        .border_1()
+        .border_color(chip_border.to_hsla())
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .active(move |s| s.bg(press_bg))
+        .on_click(on_click)
+        .when(enabled, |d| d.child(svg_icon(IconName::Check, 11.0, chip_fg)))
+        .child(
+            div()
+                .text_size(ui_length(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(chip_fg.to_hsla())
+                .whitespace_nowrap()
+                .child(label),
+        )
+}
+
+pub fn status_dot(
+    color: impl Into<Color>,
+    pulse: Option<f32>,
+    breathing_halo: bool,
+) -> AnyElement {
+    let color = color.into();
+    if breathing_halo {
+        let halo_alpha = pulse.map(|b| lerp(0.11, 0.28, b)).unwrap_or(0.18);
+        let halo_d = pulse.map(|b| lerp(9.6, 13.6, b)).unwrap_or(11.6);
+        let core_alpha = pulse.map(|b| lerp(0.84, 1.0, b)).unwrap_or(1.0);
+        div()
+            .flex_none()
+            .relative()
+            .w(ui_length(14.0))
+            .h(ui_length(14.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .absolute()
+                    .w(ui_length(halo_d))
+                    .h(ui_length(halo_d))
+                    .rounded_full()
+                    .bg(color.alpha(halo_alpha)),
+            )
+            .child(
+                div()
+                    .w(ui_length(7.4))
+                    .h(ui_length(7.4))
+                    .rounded_full()
+                    .bg(color.alpha(core_alpha)),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .flex_none()
+            .w(ui_length(8.0))
+            .h(ui_length(8.0))
+            .rounded_full()
+            .bg(color)
+            .into_any_element()
+    }
+}
+
+pub fn progress_bar(
+    track_bg: impl Into<Color>,
+    bar_fg: impl Into<Color>,
+    ratio: f32,
+) -> impl IntoElement {
+    let track_bg = track_bg.into();
+    let bar_fg = bar_fg.into();
+    let ratio = ratio.clamp(0.0, 1.0);
+    canvas(
+        move |bounds, _window, _cx| bounds,
+        move |bounds, _, window, _cx| {
+            let w = f32::from(bounds.size.width);
+            let h = f32::from(bounds.size.height);
+            if w <= 0.0 || h <= 0.0 {
+                return;
+            }
+            let r = px(h * 0.5);
+            window.paint_quad(gpui::fill(bounds, track_bg.to_hsla()).corner_radii(Corners::all(r)));
+            let fill_w = (w * ratio).max(if ratio > 0.0 { h } else { 0.0 }).min(w);
+            if fill_w > 0.0 {
+                let fill_bounds = gpui::Bounds::new(bounds.origin, size(px(fill_w), px(h)));
+                window.paint_quad(
+                    gpui::fill(fill_bounds, bar_fg.to_hsla()).corner_radii(Corners::all(r)),
+                );
+            }
+        },
+    )
+    .w_full()
+    .h(ui_length(7.0))
+}
+
+pub fn animated_progress_bar(
+    id: impl Into<ElementId>,
+    track_bg: impl Into<Color>,
+    bar_fg: impl Into<Color>,
+    ratio: f32,
+) -> impl IntoElement {
+    let track_bg = track_bg.into();
+    let bar_fg = bar_fg.into();
+    let target = ratio.clamp(0.0, 1.0);
+    animated_transition(
+        id,
+        target,
+        DURATION_ACCORDION,
+        ease_out_cubic,
+        move |anim_r| progress_bar(track_bg, bar_fg, anim_r).into_any_element(),
+    )
+}
+
+pub fn key_hint(
+    p: &ThemePalette,
+    keys: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(ui_length(5.0))
+        .child(
+            div()
+                .px(ui_length(5.5))
+                .py(ui_length(1.5))
+                .rounded(ui_length(5.0))
+                .border_1()
+                .border_color(p.border_subtle.to_hsla())
+                .bg(p.panel)
+                .font_family("monospace")
+                .text_size(ui_length(10.5))
+                .text_color(p.muted.to_hsla())
+                .child(keys.into()),
+        )
+        .child(
+            div()
+                .text_size(ui_length(11.5))
+                .text_color(p.subtle_text.to_hsla())
+                .child(label.into()),
+        )
+}
+
+pub fn separator_v(p: &ThemePalette) -> impl IntoElement {
+    div()
+        .w(px(1.0))
+        .h(ui_length(16.0))
+        .flex_none()
+        .bg(p.border_subtle)
+}
+
+pub fn section_card_header(
+    p: &ThemePalette,
+    icon: IconName,
+    title: impl Into<SharedString>,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(ui_length(8.0))
+        .child(svg_icon(icon, 15.0, p.accent))
+        .child(
+            div()
+                .text_size(ui_length(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text.to_hsla())
+                .child(title.into()),
+        )
+}
+
+pub fn empty_state(
+    p: &ThemePalette,
+    icon: IconName,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+) -> Div {
+    div()
+        .w_full()
+        .py(ui_length(36.0))
+        .px(ui_length(20.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(ui_length(8.0))
+        .child(
+            div()
+                .w(ui_length(40.0))
+                .h(ui_length(40.0))
+                .rounded(ui_length(12.0))
+                .bg(p.panel)
+                .border_1()
+                .border_color(p.border_subtle.to_hsla())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(svg_icon(icon, 18.0, p.muted)),
+        )
+        .child(
+            div()
+                .text_size(ui_length(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text.to_hsla())
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_size(ui_length(12.0))
+                .text_color(p.muted.to_hsla())
+                .child(subtitle.into()),
+        )
+}
+
+/// Centered modal overlay (`512px` base width) clipped cleanly inside the rounded main window frame.
+#[allow(clippy::too_many_arguments)]
+pub fn modal_overlay(
+    p: &ThemePalette,
+    id: &'static str,
+    title: impl Into<SharedString>,
+    body: impl IntoElement,
+    progress: f32,
+    interactive: bool,
+    scrim_corners: Corners<Pixels>,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let title: SharedString = title.into();
+    let prog = progress.clamp(0.0, 1.0);
+    let on_close = Rc::new(on_close);
+    let on_close_backdrop = Rc::clone(&on_close);
+    let on_close_btn = Rc::clone(&on_close);
+    let close_hover = p.theme_color(
+        Color::hex_alpha(0x09090b, 0.06),
+        Color::hex_alpha(0xffffff, 0.08),
+    );
+    let scrim_c = p.scrim.alpha(p.scrim.a * prog);
+
+    apply_stateful_corners(
+        div().id((ElementId::from(id), "perch-scrim")),
+        scrim_corners,
+    )
+    .absolute()
+    .inset_0()
+    .p(ui_length(20.0))
+    .bg(scrim_c)
+    .when(interactive, |d| {
+        d.occlude()
+            .on_click(move |ev, win, cx| on_close_backdrop(ev, win, cx))
+    })
+    .flex()
+    .items_center()
+    .justify_center()
+    .child(
+        div()
+            .id(id)
+            .relative()
+            .top(ui_length((1.0 - prog) * 8.0))
+            .opacity(prog)
+            .w(ui_length(512.0))
+            .max_w_full()
+            .px(ui_length(22.0))
+            .py(ui_length(18.0))
+            .gap(ui_length(14.0))
+            .rounded(ui_length(p.radius_lg))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border_strong.to_hsla())
+            .shadow_xl()
+            .flex()
+            .flex_col()
+            .when(interactive, |d| {
+                d.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_click(|_, _, cx| {
+                    cx.stop_propagation();
+                })
+            })
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(ui_length(12.0))
+                    .child(
+                        div()
+                            .text_size(ui_length(16.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text.to_hsla())
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id((ElementId::from(id), "perch-close-x"))
+                            .w(ui_length(28.0))
+                            .h(ui_length(28.0))
+                            .rounded(ui_length(7.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(close_hover))
+                            .on_click(move |ev, win, cx| on_close_btn(ev, win, cx))
+                            .child(svg_icon(IconName::X, 14.5, p.muted)),
+                    ),
+            )
+            .child(body),
+    )
+}
+
+/// Centered danger/confirmation alert dialog (`440px` base width).
+#[allow(clippy::too_many_arguments)]
+pub fn alert_dialog_overlay(
+    p: &ThemePalette,
+    id: &'static str,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    cancel_label: impl Into<SharedString>,
+    confirm_label: impl Into<SharedString>,
+    danger: bool,
+    progress: f32,
+    interactive: bool,
+    scrim_corners: Corners<Pixels>,
+    on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let title: SharedString = title.into();
+    let description: SharedString = description.into();
+    let prog = progress.clamp(0.0, 1.0);
+    let on_cancel = Rc::new(on_cancel);
+    let on_cancel_backdrop = Rc::clone(&on_cancel);
+    let on_cancel_btn = Rc::clone(&on_cancel);
+    let scrim_c = p.scrim.alpha(p.scrim.a * prog);
+
+    apply_stateful_corners(
+        div().id((ElementId::from(id), "perch-alert-scrim")),
+        scrim_corners,
+    )
+    .absolute()
+    .inset_0()
+    .p(ui_length(20.0))
+    .bg(scrim_c)
+    .when(interactive, |d| {
+        d.occlude()
+            .on_click(move |ev, win, cx| on_cancel_backdrop(ev, win, cx))
+    })
+    .flex()
+    .items_center()
+    .justify_center()
+    .child(
+        div()
+            .id(id)
+            .relative()
+            .top(ui_length((1.0 - prog) * 8.0))
+            .opacity(prog)
+            .w(ui_length(440.0))
+            .max_w_full()
+            .p(ui_length(22.0))
+            .gap(ui_length(14.0))
+            .rounded(ui_length(p.radius_lg))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border_strong.to_hsla())
+            .shadow_xl()
+            .flex()
+            .flex_col()
+            .when(interactive, |d| {
+                d.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_click(|_, _, cx| {
+                    cx.stop_propagation();
+                })
+            })
+            .child(
+                div()
+                    .text_size(ui_length(16.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.text.to_hsla())
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(ui_length(13.0))
+                    .line_height(ui_length(19.0))
+                    .text_color(p.muted.to_hsla())
+                    .child(description),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .pt(ui_length(4.0))
+                    .flex()
+                    .justify_end()
+                    .gap(ui_length(8.0))
+                    .child(button(
+                        (ElementId::from(id), "cancel"),
+                        p,
+                        cancel_label,
+                        ButtonVariant::Outline,
+                        ButtonSize::Normal,
+                        None,
+                        false,
+                        false,
+                        None,
+                        move |ev, win, cx| on_cancel_btn(ev, win, cx),
+                    ))
+                    .child(button(
+                        (ElementId::from(id), "confirm"),
+                        p,
+                        confirm_label,
+                        if danger {
+                            ButtonVariant::Danger
+                        } else {
+                            ButtonVariant::Primary
+                        },
+                        ButtonSize::Normal,
+                        None,
+                        false,
+                        false,
+                        None,
+                        on_confirm,
+                    )),
+            ),
+    )
+}
+
+/// Top floating toast notification anchored at `top: 52px`.
+pub fn toast_overlay(p: &ThemePalette, message: &str, alpha: f32) -> impl IntoElement {
+    let alpha = alpha.clamp(0.0, 1.0);
+    let toast_bg = p.theme_color(Color::hex(0x1f2830), p.elevated);
+    let toast_border = p.theme_color(Color::hex(0x33424f), p.border_strong);
+    let toast_fg = Color::hex(0xf2f7f8);
+    let dot_c = p.success_bright;
+
+    div()
+        .absolute()
+        .top(ui_length(52.0 - (1.0 - alpha) * 8.0))
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .opacity(alpha)
+        .child(
+            div()
+                .max_w(ui_length(520.0))
+                .px(ui_length(14.0))
+                .py(ui_length(9.0))
+                .gap(ui_length(9.0))
+                .rounded(ui_length(10.0))
+                .bg(toast_bg)
+                .border_1()
+                .border_color(toast_border.to_hsla())
+                .shadow_lg()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .w(ui_length(7.0))
+                        .h(ui_length(7.0))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(dot_c),
+                )
+                .child(
+                    div()
+                        .text_size(ui_length(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(toast_fg.to_hsla())
+                        .child(message.to_string()),
+                ),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::Tiling;
+
+    #[test]
+    fn frameless_client_resize_edges_respect_maximized_and_tiling_states() {
+        assert!(active_window_resize_edges(Decorations::Server, false, false).is_empty());
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        assert_eq!(active_window_resize_edges(client, false, false).len(), 8);
+        assert!(active_window_resize_edges(client, true, false).is_empty());
+        assert!(active_window_resize_edges(client, false, true).is_empty());
+
+        let left_tiled = Decorations::Client {
+            tiling: Tiling {
+                top: true,
+                bottom: true,
+                left: true,
+                right: false,
+            },
+        };
+        assert_eq!(
+            active_window_resize_edges(left_tiled, false, false),
+            vec![ResizeEdge::Right]
+        );
+
+        let floating_corners = window_corner_radii_from_state(client, false, false, 14.0);
+        assert_eq!(floating_corners, Corners::all(px(14.0)));
+        assert_eq!(
+            window_corner_radii_from_state(client, true, false, 14.0),
+            Corners::all(px(0.0))
+        );
+    }
+}
