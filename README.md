@@ -84,7 +84,8 @@
 
 | 组件函数 / 类型 | 几何与圆角基准 | 功能与交互说明 |
 | :--- | :--- | :--- |
-| **`modal_overlay`** | 基准宽 `512px` · 圆角 `15px` | 居中模态浮层（专用于独立偏好设置弹窗与表单编辑）：`scrim` 遮罩通过 `inner_window_corner_radii` 严丝合缝贴合窗口圆角，支持遮罩点击关闭与内部防冒泡 |
+| **`settings_workbench_modal`** | 基准 `920×640px` · 圆角 `14px` | **全系列唯一标准双栏分类设置工作台弹窗**（配套 `settings_nav_track`/`item`、`settings_page_header`、`settings_section_card`、`settings_kv_row`、`theme_swatch_card`、`theme_mini_preview`）：左 `206px` 分类轨与状态/版本脚标 + 右独立滚动设置画布 |
+| **`modal_overlay`** | 基准宽 `512px` · 圆角 `15px` | 单任务聚焦表单模态浮层（用于新建/编辑表单与单实体批量开关抽屉）：`scrim` 遮罩通过 `inner_window_corner_radii` 严丝合缝贴合窗口圆角，支持遮罩点击关闭与内部防冒泡 |
 | **`alert_dialog_overlay`** | 基准宽 `440px` · 圆角 `15px` | 高危或不可逆操作二次确认框，内置右对齐“取消 + 确认（Primary / Danger）”双按钮 |
 | **`toast_overlay`** | 最大宽 `520px` · 圆角 `10px` | 非阻塞悬浮轻提示胶囊（浅色主题下自动切换高对比深色胶囊底板），带 `7px` 状态点与滑入淡出过渡 |
 | **`text_tooltip`** | 圆角 `8px` · `11.5px` 单行文本 | 悬停轻量文字提示构造器，可直接挂载至任意 GPUI 元素的 `.tooltip(...)` |

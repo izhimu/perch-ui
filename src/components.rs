@@ -9,9 +9,9 @@ use std::{
 
 use gpui::{
     AnyElement, AnyView, App, BoxShadow, ClickEvent, Context, Corners, CursorStyle, Decorations,
-    Div, ElementId, FontWeight, MouseButton, PathBuilder, Pixels, ResizeEdge, SharedString,
-    Stateful, Window, WindowControlArea, canvas, div, linear_color_stop, linear_gradient, point,
-    prelude::*, px, size,
+    Div, ElementId, FontWeight, KeyDownEvent, MouseButton, PathBuilder, Pixels, ResizeEdge,
+    SharedString, Stateful, Window, WindowControlArea, canvas, div, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative, size,
 };
 
 use crate::{
@@ -2431,6 +2431,799 @@ pub fn unified_topbar(
                 .child(title.into()),
         )
         .child(actions_row)
+}
+
+// =============================================================================
+// Unified Master-Detail Settings Workbench (`920x640px`, Quaker-Standard)
+// =============================================================================
+
+/// Status and version footer data displayed at the bottom of the `206px` left category rail
+/// inside [`settings_workbench_modal`].
+#[derive(Clone, Debug)]
+pub struct SettingsWorkbenchFooter {
+    pub status_color: Color,
+    pub status_pulse: Option<f32>,
+    pub status_text: SharedString,
+    pub summary_text: SharedString,
+    pub version_text: SharedString,
+}
+
+/// Category navigation item (`36px` height) for the left rail of [`settings_workbench_modal`],
+/// designed to be wrapped inside [`settings_nav_track`].
+pub fn settings_nav_item(
+    p: &ThemePalette,
+    id: impl Into<ElementId>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+    selected: bool,
+    dot_color: Option<Color>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let el_id: ElementId = id.into();
+    let anim_id = (el_id.clone(), "perch-settings-nav-anim");
+    let (_, _, _, active_icon) = p.nav_capsule_colors();
+    let idle_icon = p.muted;
+    let idle_text = p.muted;
+    let active_text = p.text;
+    let accent = p.accent;
+    let hover_bg = p.hover.alpha(0.55);
+    let label: SharedString = label.into();
+    let on_click = Rc::new(on_click);
+
+    animated_bool(
+        anim_id,
+        selected,
+        DURATION_FAST,
+        ease_out_cubic,
+        move |t| {
+            let icon_color = palette_color(t, idle_icon, active_icon);
+            let text_color = palette_color(t, idle_text, active_text);
+            let on_click = Rc::clone(&on_click);
+            let el_id = el_id.clone();
+            let label = label.clone();
+
+            with_focus_visible(move |show_focus| {
+                let on_click = Rc::clone(&on_click);
+                div()
+                    .id(el_id)
+                    .tab_index(0)
+                    .w_full()
+                    .h(ui_length(36.0))
+                    .pl(ui_length(13.0))
+                    .pr(ui_length(10.0))
+                    .rounded(ui_length(8.0))
+                    .border_1()
+                    .border_color(Color::TRANSPARENT.to_hsla())
+                    .when(show_focus, |el| {
+                        el.focus(move |s| s.border_color(accent.to_hsla()))
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(ui_length(10.0))
+                    .cursor_pointer()
+                    .text_size(ui_length(13.0))
+                    .font_weight(if selected {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(text_color.to_hsla())
+                    .hover(move |s| {
+                        if selected {
+                            s
+                        } else {
+                            s.bg(hover_bg)
+                        }
+                    })
+                    .active(|s| s.opacity(0.88))
+                    .on_click(move |ev, win, cx| on_click(ev, win, cx))
+                    .child(svg_icon(icon, 15.0, icon_color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(label.clone()),
+                    )
+                    .when_some(dot_color, |row, color| {
+                        row.child(
+                            div()
+                                .w(ui_length(6.0))
+                                .h(ui_length(6.0))
+                                .rounded_full()
+                                .flex_none()
+                                .bg(color),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .into_any_element()
+        },
+    )
+    .into_any_element()
+}
+
+/// Gliding vertical track for [`settings_nav_item`] tabs inside [`settings_workbench_modal`].
+pub fn settings_nav_track(
+    p: &ThemePalette,
+    id: impl Into<ElementId>,
+    selected_idx: usize,
+    items: Vec<AnyElement>,
+) -> SlidingSegmentedElement {
+    let (pill_bg, pill_border, pill_bar, _) = p.nav_capsule_colors();
+    sliding_segmented(
+        id,
+        selected_idx,
+        SegmentedAxis::Vertical,
+        Color::TRANSPARENT,
+        Color::TRANSPARENT,
+        0.0,
+        pill_bg,
+        pill_border,
+        8.0,
+        Some(pill_bar),
+        true,
+        0.0,
+        6.0,
+        items,
+    )
+}
+
+/// Right-pane category header (`16px Semibold` title + `12px muted` description + hairline divider)
+/// for [`settings_workbench_modal`].
+pub fn settings_page_header(
+    p: &ThemePalette,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    trailing: Option<AnyElement>,
+) -> Div {
+    div()
+        .w_full()
+        .pb(ui_length(12.0))
+        .border_b_1()
+        .border_color(p.border_subtle.to_hsla())
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(ui_length(16.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(ui_length(4.0))
+                .child(
+                    div()
+                        .text_size(ui_length(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text.to_hsla())
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_size(ui_length(12.0))
+                        .text_color(p.muted.to_hsla())
+                        .child(description.into()),
+                ),
+        )
+        .when_some(trailing, |header, el| {
+            header.child(div().flex_none().child(el))
+        })
+}
+
+/// Grouped `surface` card (`16px` padding, `12px` radius, `1px border_subtle`) inside a
+/// [`settings_workbench_modal`] detail pane, pre-populated with a `14px Semibold` section heading.
+pub fn settings_section_card(p: &ThemePalette, title: impl Into<SharedString>) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(ui_length(14.0))
+        .p(ui_length(16.0))
+        .rounded(ui_length(12.0))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border_subtle.to_hsla())
+        .child(
+            div()
+                .text_size(ui_length(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text.to_hsla())
+                .child(title.into()),
+        )
+}
+
+/// Key-value metadata row for diagnostic paths, endpoints, and version details inside [`settings_section_card`].
+pub fn settings_kv_row(
+    p: &ThemePalette,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    monospace: bool,
+    trailing: Option<AnyElement>,
+) -> Div {
+    let mut val_el = div()
+        .text_size(ui_length(12.5))
+        .text_color(p.text.to_hsla())
+        .truncate()
+        .child(value.into());
+    if monospace {
+        val_el = val_el.font_family("monospace");
+    }
+
+    div()
+        .w_full()
+        .py(ui_length(3.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(ui_length(12.0))
+        .child(
+            div()
+                .flex_none()
+                .text_size(ui_length(12.5))
+                .text_color(p.muted.to_hsla())
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(ui_length(8.0))
+                .child(val_el)
+                .when_some(trailing, |row, el| row.child(div().flex_none().child(el))),
+        )
+}
+
+/// `66x44px` miniature Perch Suite workbench preview rendering a candidate [`ThemePalette`]'s
+/// actual sidebar, active nav capsule, topbar, hero surface, accent CTA, and console recess.
+pub fn theme_mini_preview(preview: &ThemePalette) -> Div {
+    let (hero_bg, hero_border) = preview.hero_colors();
+    let (nav_bg, _, nav_bar, _) = preview.nav_capsule_colors();
+
+    div()
+        .w(ui_length(66.0))
+        .h(ui_length(44.0))
+        .flex_none()
+        .rounded(ui_length(8.0))
+        .overflow_hidden()
+        .border_1()
+        .border_color(preview.border.to_hsla())
+        .bg(preview.background)
+        .flex()
+        .child(
+            div()
+                .w(ui_length(20.0))
+                .h_full()
+                .p(ui_length(4.0))
+                .bg(preview.panel)
+                .border_r_1()
+                .border_color(preview.border_subtle.to_hsla())
+                .flex()
+                .flex_col()
+                .gap(ui_length(4.0))
+                .child(
+                    div()
+                        .h(px(4.0))
+                        .w(px(11.0))
+                        .rounded(px(1.5))
+                        .bg(preview.text),
+                )
+                .child(
+                    div()
+                        .h(px(7.0))
+                        .rounded(px(2.5))
+                        .bg(nav_bg)
+                        .flex()
+                        .items_center()
+                        .pl(px(1.5))
+                        .child(
+                            div()
+                                .w(px(1.5))
+                                .h(px(4.5))
+                                .rounded_full()
+                                .bg(nav_bar),
+                        ),
+                )
+                .child(
+                    div()
+                        .h(px(4.0))
+                        .w(px(10.0))
+                        .rounded(px(1.5))
+                        .bg(preview.subtle_text),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .h(px(5.0))
+                        .rounded(px(2.0))
+                        .bg(preview.surface)
+                        .border_1()
+                        .border_color(preview.border_subtle.to_hsla()),
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .h(px(8.0))
+                        .px(ui_length(4.0))
+                        .border_b_1()
+                        .border_color(preview.border_subtle.to_hsla())
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .w(px(4.0))
+                                .h(px(4.0))
+                                .rounded_full()
+                                .bg(preview.success_bright),
+                        )
+                        .child(
+                            div()
+                                .w(px(8.0))
+                                .h(px(3.0))
+                                .rounded(px(1.5))
+                                .bg(preview.elevated),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .p(ui_length(4.0))
+                        .flex()
+                        .flex_col()
+                        .gap(ui_length(4.0))
+                        .child(
+                            div()
+                                .h(px(11.0))
+                                .px(ui_length(4.0))
+                                .rounded(px(3.0))
+                                .bg(hero_bg)
+                                .border_1()
+                                .border_color(hero_border.to_hsla())
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .h(px(3.5))
+                                        .w(px(13.0))
+                                        .rounded(px(1.5))
+                                        .bg(preview.text),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(5.0))
+                                        .w(px(9.0))
+                                        .rounded(px(2.0))
+                                        .bg(preview.accent),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .p(ui_length(2.0))
+                                .rounded(px(3.0))
+                                .bg(preview.console_bg)
+                                .border_1()
+                                .border_color(preview.border_subtle.to_hsla())
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .gap(ui_length(2.0))
+                                .child(
+                                    div()
+                                        .h(px(2.5))
+                                        .w(px(15.0))
+                                        .rounded(px(1.0))
+                                        .bg(preview.success_bright),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(2.5))
+                                        .w(px(22.0))
+                                        .rounded(px(1.0))
+                                        .bg(preview.muted),
+                                ),
+                        ),
+                ),
+        )
+}
+
+/// Interactive 2-column theme selection swatch card pairing [`theme_mini_preview`] with title,
+/// optional default badge, subtitle, and active check indicator.
+#[allow(clippy::too_many_arguments)]
+pub fn theme_swatch_card(
+    p: &ThemePalette,
+    id: impl Into<ElementId>,
+    swatch_palette: &ThemePalette,
+    name: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    default_badge: Option<SharedString>,
+    selected: bool,
+    on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let el_id: ElementId = id.into();
+    let swatch = *swatch_palette;
+    let accent = p.accent;
+    let accent_hover = p.accent_hover;
+    let border_subtle = p.border_subtle;
+    let border = p.border;
+    let hover = p.hover;
+    let bg_idle = p.background;
+    let bg_selected = p.accent.alpha(0.10);
+    let badge_bg = p.accent.alpha(0.14);
+    let text_c = p.text;
+    let muted_c = p.muted;
+    let name: SharedString = name.into();
+    let subtitle: SharedString = subtitle.into();
+    let on_select = Rc::new(on_select);
+
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(with_focus_visible(move |show_focus| {
+            let on_click = Rc::clone(&on_select);
+            let on_key = Rc::clone(&on_select);
+            let el_id = el_id.clone();
+            let name = name.clone();
+            let subtitle = subtitle.clone();
+            let default_badge = default_badge.clone();
+            let preview = theme_mini_preview(&swatch);
+
+            div()
+                .id(el_id)
+                .tab_index(0)
+                .when(show_focus, |el| {
+                    el.focus(move |s| s.border_1().border_color(accent.to_hsla()))
+                })
+                .w_full()
+                .p(ui_length(10.0))
+                .rounded(ui_length(9.0))
+                .border_1()
+                .border_color(if selected {
+                    accent.to_hsla()
+                } else {
+                    border_subtle.to_hsla()
+                })
+                .bg(if selected { bg_selected } else { bg_idle })
+                .cursor_pointer()
+                .hover(move |s| {
+                    if selected {
+                        s.border_color(accent_hover.to_hsla())
+                    } else {
+                        s.bg(hover).border_color(border.to_hsla())
+                    }
+                })
+                .active(|s| s.opacity(0.88))
+                .on_click(move |ev, win, cx| on_click(ev, win, cx))
+                .on_key_down(move |ev: &KeyDownEvent, win, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        on_key(&ClickEvent::default(), win, cx);
+                        cx.stop_propagation();
+                    }
+                })
+                .flex()
+                .items_center()
+                .gap(ui_length(12.0))
+                .child(preview)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(ui_length(3.5))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(ui_length(6.0))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(ui_length(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(text_c.to_hsla())
+                                        .truncate()
+                                        .child(name),
+                                )
+                                .when_some(default_badge, |row, badge_text| {
+                                    row.child(
+                                        div()
+                                            .flex_none()
+                                            .px(ui_length(6.0))
+                                            .py(ui_length(1.5))
+                                            .rounded(ui_length(4.5))
+                                            .bg(badge_bg)
+                                            .text_size(ui_length(10.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(accent.to_hsla())
+                                            .child(badge_text),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(ui_length(11.5))
+                                .text_color(muted_c.to_hsla())
+                                .truncate()
+                                .child(subtitle),
+                        ),
+                )
+                .when(selected, |card| {
+                    card.child(svg_icon(IconName::Check, 14.0, accent))
+                })
+                .into_any_element()
+        }))
+}
+
+/// Unified `920x640px` Master-Detail Settings Workbench Modal across all Perch Suite desktop apps
+/// (standardized from Quaker's two-column Preferences architecture).
+#[allow(clippy::too_many_arguments)]
+pub fn settings_workbench_modal(
+    p: &ThemePalette,
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    nav_eyebrow: impl Into<SharedString>,
+    selected_nav_idx: usize,
+    nav_items: Vec<AnyElement>,
+    rail_footer: SettingsWorkbenchFooter,
+    pane_content: impl IntoElement,
+    bottom_feedback: Option<AnyElement>,
+    progress: f32,
+    interactive: bool,
+    scrim_corners: Corners<Pixels>,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let el_id: ElementId = id.into();
+    let scrim_id = (el_id.clone(), "perch-settings-scrim");
+    let close_x_id = (el_id.clone(), "perch-settings-close-x");
+    let nav_scroll_id = (el_id.clone(), "perch-settings-nav-scroll");
+    let nav_track_id = (el_id.clone(), "perch-settings-nav-track");
+    let content_scroll_id = (el_id.clone(), "perch-settings-content-scroll");
+
+    let title: SharedString = title.into();
+    let subtitle: SharedString = subtitle.into();
+    let nav_eyebrow: SharedString = nav_eyebrow.into();
+    let prog = progress.clamp(0.0, 1.0);
+    let on_close = Rc::new(on_close);
+    let on_close_backdrop = Rc::clone(&on_close);
+    let on_close_btn = Rc::clone(&on_close);
+    let close_hover = p.theme_color(
+        Color::hex_alpha(0x09090b, 0.06),
+        Color::hex_alpha(0xffffff, 0.08),
+    );
+    let scrim_c = p.scrim.alpha(p.scrim.a * prog);
+
+    apply_stateful_corners(div().id(scrim_id), scrim_corners)
+        .absolute()
+        .inset_0()
+        .p(ui_length(20.0))
+        .bg(scrim_c)
+        .when(interactive, |d| {
+            d.occlude()
+                .on_mouse_down(MouseButton::Left, move |_, win, cx| {
+                    on_close_backdrop(&ClickEvent::default(), win, cx);
+                })
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id(el_id)
+                .relative()
+                .top(ui_length((1.0 - prog) * 14.0))
+                .opacity(prog)
+                .w(ui_length(920.0))
+                .h(ui_length(640.0))
+                .max_w_full()
+                .max_h_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(ui_length(14.0))
+                .border_1()
+                .border_color(p.border.to_hsla())
+                .bg(p.panel)
+                .shadow_xl()
+                .when(interactive, |modal| {
+                    modal
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(|_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                })
+                // 1. Top 60px Header Bar
+                .child(
+                    div()
+                        .h(ui_length(60.0))
+                        .px(ui_length(20.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .border_b_1()
+                        .border_color(p.border_subtle.to_hsla())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(ui_length(12.0))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w(ui_length(34.0))
+                                        .h(ui_length(34.0))
+                                        .flex_none()
+                                        .rounded(ui_length(10.0))
+                                        .bg(p.accent.alpha(0.13))
+                                        .border_1()
+                                        .border_color(p.accent.alpha(0.22).to_hsla())
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(svg_icon(IconName::Settings, 16.0, p.accent)),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(ui_length(2.0))
+                                        .child(
+                                            div()
+                                                .text_size(ui_length(14.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text.to_hsla())
+                                                .truncate()
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(ui_length(12.0))
+                                                .text_color(p.subtle_text.to_hsla())
+                                                .truncate()
+                                                .child(subtitle),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(close_x_id)
+                                .w(ui_length(28.0))
+                                .h(ui_length(28.0))
+                                .flex_none()
+                                .rounded(ui_length(7.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(close_hover))
+                                .on_click(move |ev, win, cx| on_close_btn(ev, win, cx))
+                                .child(svg_icon(IconName::X, 15.0, p.muted)),
+                        ),
+                )
+                // 2. Two-Column Split Body (206px Category Rail + Scrollable Settings Canvas)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(
+                            div()
+                                .w(ui_length(206.0))
+                                .max_w(relative(0.35))
+                                .flex_none()
+                                .bg(p.panel)
+                                .border_r_1()
+                                .border_color(p.border_subtle.to_hsla())
+                                .p(ui_length(12.0))
+                                .flex()
+                                .flex_col()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .id(nav_scroll_id)
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(ui_length(6.0))
+                                        .child(
+                                            div()
+                                                .px(ui_length(12.0))
+                                                .pb(ui_length(4.0))
+                                                .text_size(ui_length(10.0))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(p.subtle_text.to_hsla())
+                                                .child(nav_eyebrow),
+                                        )
+                                        .child(settings_nav_track(
+                                            p,
+                                            nav_track_id,
+                                            selected_nav_idx,
+                                            nav_items,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .pt(ui_length(12.0))
+                                        .border_t_1()
+                                        .border_color(p.border_subtle.to_hsla())
+                                        .px(ui_length(8.0))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(ui_length(6.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap(ui_length(6.0))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(ui_length(6.0))
+                                                        .child(status_dot(
+                                                            rail_footer.status_color,
+                                                            rail_footer.status_pulse,
+                                                            rail_footer.status_pulse.is_some(),
+                                                        ))
+                                                        .child(
+                                                            div()
+                                                                .text_size(ui_length(11.8))
+                                                                .text_color(p.muted.to_hsla())
+                                                                .child(rail_footer.status_text),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_length(11.5))
+                                                        .text_color(p.subtle_text.to_hsla())
+                                                        .child(rail_footer.summary_text),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family("monospace")
+                                                .text_size(ui_length(11.5))
+                                                .text_color(p.subtle_text.to_hsla())
+                                                .child(rail_footer.version_text),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(content_scroll_id)
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .bg(p.background)
+                                .p(ui_length(24.0))
+                                .child(pane_content),
+                        ),
+                )
+                .when_some(bottom_feedback, |modal, bar| modal.child(bar)),
+        )
 }
 
 #[cfg(test)]
