@@ -2125,7 +2125,7 @@ impl Element for SlidingSegmentedElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::ThemeId;
+    use crate::theme::{HexPaletteSpec, ThemeMode};
 
     #[test]
     fn easing_curves_settle_cleanly_at_endpoints_and_spring_overshoots() {
@@ -2149,8 +2149,40 @@ mod tests {
 
     #[test]
     fn choreographers_handle_interruption_direction_and_staggering() {
-        let dark = ThemeId::WaldoDark.palette();
-        let light = ThemeId::WaldoLight.palette();
+        let dark = ThemePalette::default();
+        let light = ThemePalette::from_hex_spec(HexPaletteSpec {
+            mode: ThemeMode::Light,
+            console_bg: 0xf2f2f7,
+            panel: 0xecedf4,
+            background: 0xf6f6fa,
+            surface: 0xfdfdff,
+            elevated: 0xffffff,
+            input_bg: 0xffffff,
+            input_focus_bg: 0xffffff,
+            hero_bg: None,
+            hero_border: None,
+            border_subtle: 0xe1e2ec,
+            border: 0xcfd1df,
+            border_strong: 0xbac0d2,
+            selection: 0xe4defb,
+            hover: 0xe7e8f2,
+            text: 0x1d1e2b,
+            muted: 0x5e6278,
+            subtle_text: 0x777c92,
+            on_accent: 0xfaf8ff,
+            on_danger: 0xffffff,
+            accent: 0x5b3cc4,
+            accent_hover: 0x6b4bd6,
+            accent_active: 0x4a2ea8,
+            secondary: 0xe8e9f3,
+            secondary_foreground: 0x4a2ea8,
+            success: 0x2f7d55,
+            success_bright: 0x2f7d55,
+            warning: 0xb07228,
+            danger: 0xc94a4a,
+            danger_hover: 0xb33b3b,
+            danger_active: 0x962d2d,
+        });
         let mut crossfade = PaletteCrossfade::new(dark);
         assert_eq!(crossfade.step(dark, true), (dark, false));
         let (first_frame, animating) = crossfade.step(light, true);

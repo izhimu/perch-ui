@@ -2067,6 +2067,372 @@ pub fn toast_overlay(p: &ThemePalette, message: &str, alpha: f32) -> impl IntoEl
         )
 }
 
+/// Standalone `34x34px` Settings gear trigger button (`9px` radius) designed for the bottom-left
+/// sidebar utility footer or header bar to launch an independent Settings `modal_overlay`.
+pub fn settings_trigger_button(
+    id: impl Into<ElementId>,
+    p: &ThemePalette,
+    tooltip_label: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let el_id: ElementId = id.into();
+    let accent = p.accent;
+    let idle_bg = p.surface;
+    let hover_bg = p.elevated;
+    let press_bg = p.hover;
+    let idle_border = p.border_subtle;
+    let hover_border = p.border_strong;
+    let icon_fg = p.muted;
+    let on_click = Rc::new(on_click);
+
+    with_focus_visible(move |show_focus| {
+        let on_click = Rc::clone(&on_click);
+        div()
+            .id(el_id.clone())
+            .tab_index(0)
+            .w(ui_length(34.0))
+            .h(ui_length(34.0))
+            .flex_none()
+            .rounded(ui_length(9.0))
+            .border_1()
+            .border_color(idle_border.to_hsla())
+            .bg(idle_bg)
+            .when(show_focus, |el| {
+                el.focus(move |s| s.border_color(accent.to_hsla()))
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .tooltip(text_tooltip(tooltip_label))
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border.to_hsla()))
+            .active(move |s| s.bg(press_bg))
+            .on_click(move |ev, win, cx| on_click(ev, win, cx))
+            .child(svg_icon(IconName::Settings, 15.5, icon_fg))
+            .into_any_element()
+    })
+}
+
+/// Shared click callback type for optional interactive sub-elements.
+pub type ClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Ergonomic left-sidebar bottom utility strip combining a quiet live-status indicator pill on the
+/// left with a standalone Settings gear trigger button on the right.
+#[allow(clippy::too_many_arguments)]
+pub fn sidebar_footer_bar(
+    p: &ThemePalette,
+    status_id: impl Into<ElementId>,
+    dot_color: impl Into<Color>,
+    status_label: impl Into<SharedString>,
+    status_tooltip: Option<&'static str>,
+    on_status_click: Option<ClickCallback>,
+    settings_id: impl Into<ElementId>,
+    settings_tooltip: &'static str,
+    on_open_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let status_id: ElementId = status_id.into();
+    let dot_c: Color = dot_color.into();
+    let label: SharedString = status_label.into();
+    let hover_bg = p.hover;
+    let border_sub = p.border_subtle;
+    let muted_fg = p.muted;
+    let active_fg = p.text;
+
+    let mut status_pill = div()
+        .id(status_id)
+        .flex_1()
+        .min_w_0()
+        .h(ui_length(34.0))
+        .px(ui_length(10.0))
+        .rounded(ui_length(9.0))
+        .border_1()
+        .border_color(Color::TRANSPARENT.to_hsla())
+        .flex()
+        .items_center()
+        .gap(ui_length(8.0))
+        .child(
+            div()
+                .w(ui_length(7.0))
+                .h(ui_length(7.0))
+                .flex_none()
+                .rounded_full()
+                .bg(dot_c),
+        )
+        .child(
+            div()
+                .text_size(ui_length(12.0))
+                .text_color(muted_fg.to_hsla())
+                .truncate()
+                .child(label),
+        );
+
+    if let Some(tip) = status_tooltip {
+        status_pill = status_pill.tooltip(text_tooltip(tip));
+    }
+    if let Some(cb) = on_status_click {
+        status_pill = status_pill
+            .cursor_pointer()
+            .hover(move |s| {
+                s.bg(hover_bg)
+                    .border_color(border_sub.to_hsla())
+                    .text_color(active_fg.to_hsla())
+            })
+            .on_click(move |ev, win, cx| cb(ev, win, cx));
+    }
+
+    div()
+        .w_full()
+        .pt(ui_length(10.0))
+        .border_t_1()
+        .border_color(p.border_subtle.to_hsla())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(ui_length(6.0))
+        .child(status_pill)
+        .child(settings_trigger_button(
+            settings_id,
+            p,
+            settings_tooltip,
+            on_open_settings,
+        ))
+}
+
+/// Fitts's-law whole-card clickable toggle tile (`min-h: 54px`, `11px` radius) with an integrated
+/// `240ms` spring switch visual. Designed for high-cohesion 2x2 enable/disable matrices without
+/// requiring precision aiming at the switch thumb.
+#[allow(clippy::too_many_arguments)]
+pub fn ergonomic_switch_tile(
+    p: &ThemePalette,
+    id: impl Into<ElementId>,
+    is_on: bool,
+    disabled: bool,
+    title: impl Into<SharedString>,
+    state_subtitle: impl Into<SharedString>,
+    hover_tooltip: Option<SharedString>,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let el_id: ElementId = id.into();
+    let spring_id = (el_id.clone(), "perch-ergo-tile-spring");
+    let idle_bg = p.surface;
+    let active_bg = p.surface.mix(p.accent, 0.12);
+    let hover_bg = p.elevated;
+    let idle_border = p.border;
+    let hover_border = p.border_strong;
+    let active_border = p.border.mix(p.accent, 0.48);
+    let off_track = p.border_strong;
+    let accent = p.accent;
+    let on_accent = p.on_accent;
+    let title_fg = p.text;
+    let idle_sub_fg = p.subtle_text;
+    let title: SharedString = title.into();
+    let state_subtitle: SharedString = state_subtitle.into();
+    let on_toggle = Rc::new(on_toggle);
+
+    animated_spring(spring_id, is_on, move |on_t| {
+        let blend_t = on_t.clamp(0.0, 1.0);
+        let card_bg = palette_color(blend_t, idle_bg, active_bg);
+        let card_border = palette_color(blend_t, idle_border, active_border);
+        let sub_fg = palette_color(blend_t, idle_sub_fg, accent);
+        let switch_track = palette_color(blend_t, off_track, accent);
+        let switch_thumb = palette_color(blend_t, Color::WHITE, on_accent);
+        let thumb_x = (3.0 + on_t * 18.0).clamp(1.8, 22.2);
+        let on_toggle = Rc::clone(&on_toggle);
+        let tile_id = el_id.clone();
+        let title = title.clone();
+        let state_subtitle = state_subtitle.clone();
+        let tip = hover_tooltip.clone();
+
+        with_focus_visible(move |show_focus| {
+            let on_toggle = Rc::clone(&on_toggle);
+            let mut tile = div()
+                .id(tile_id)
+                .tab_index(0)
+                .w_full()
+                .min_h(ui_length(54.0))
+                .px(ui_length(14.0))
+                .py(ui_length(10.0))
+                .gap(ui_length(10.0))
+                .rounded(ui_length(11.0))
+                .border_1()
+                .border_color(card_border.to_hsla())
+                .bg(card_bg)
+                .when(show_focus && !disabled, |el| {
+                    el.focus(move |s| s.border_color(accent.to_hsla()))
+                })
+                .when(disabled, |d| d.opacity(0.45))
+                .when(!disabled, |d| {
+                    d.cursor_pointer()
+                        .hover(move |s| {
+                            if is_on {
+                                s.border_color(accent.alpha(0.65).to_hsla())
+                            } else {
+                                s.bg(hover_bg).border_color(hover_border.to_hsla())
+                            }
+                        })
+                        .on_click(move |ev, win, cx| on_toggle(ev, win, cx))
+                })
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(ui_length(2.0))
+                        .child(
+                            div()
+                                .text_size(ui_length(13.2))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(title_fg.to_hsla())
+                                .truncate()
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(ui_length(11.2))
+                                .text_color(sub_fg.to_hsla())
+                                .truncate()
+                                .child(state_subtitle),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .w(ui_length(40.0))
+                        .h(ui_length(22.0))
+                        .rounded(ui_length(11.0))
+                        .bg(switch_track)
+                        .child(
+                            div()
+                                .absolute()
+                                .top(ui_length(3.0))
+                                .left(ui_length(thumb_x))
+                                .w(ui_length(16.0))
+                                .h(ui_length(16.0))
+                                .rounded(ui_length(8.0))
+                                .bg(switch_thumb),
+                        ),
+                );
+            if let Some(tip_text) = tip {
+                tile = tile.tooltip(text_tooltip(tip_text));
+            }
+            tile.into_any_element()
+        })
+        .into_any_element()
+    })
+}
+
+/// Flat, hairline-divided large-numeral KPI strip designed to sit inside `hero_card_with_glow`
+/// without nested box-in-box border clutter.
+pub fn inline_kpi_strip(
+    p: &ThemePalette,
+    metrics: &[(SharedString, SharedString)],
+) -> Div {
+    let divider_c = p.accent.alpha(0.16);
+    let mut row = div()
+        .w_full()
+        .pt(ui_length(16.0))
+        .border_t_1()
+        .border_color(p.accent.alpha(0.14).to_hsla())
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(ui_length(24.0));
+
+    for (idx, (val, label)) in metrics.iter().enumerate() {
+        if idx > 0 {
+            row = row.child(
+                div()
+                    .w(px(1.0))
+                    .h(ui_length(22.0))
+                    .bg(divider_c),
+            );
+        }
+        row = row.child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(ui_length(8.0))
+                .child(
+                    div()
+                        .font_family("monospace")
+                        .text_size(ui_length(22.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.text.to_hsla())
+                        .child(val.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(ui_length(12.2))
+                        .text_color(p.muted.to_hsla())
+                        .child(label.clone()),
+                ),
+        );
+    }
+    row
+}
+
+/// Unified `44px` frameless right-column header bar with title, high-frequency trailing actions,
+/// drag/double-click zoom dispatch, and optional platform-aware `window_controls`.
+pub fn unified_topbar(
+    p: &ThemePalette,
+    title: impl Into<SharedString>,
+    trailing_actions: Vec<AnyElement>,
+    csd_window_controls: Option<Div>,
+) -> Div {
+    let mut actions_row = div()
+        .flex()
+        .items_center()
+        .gap(ui_length(6.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        });
+    for act in trailing_actions {
+        actions_row = actions_row.child(act);
+    }
+    if let Some(controls) = csd_window_controls {
+        actions_row = actions_row.child(
+            div()
+                .pl(ui_length(6.0))
+                .ml(ui_length(2.0))
+                .border_l_1()
+                .border_color(p.border_subtle.to_hsla())
+                .child(controls),
+        );
+    }
+
+    div()
+        .w_full()
+        .h(ui_length(crate::shell::UNIFIED_HEADER_HEIGHT))
+        .flex_none()
+        .pl(ui_length(22.0))
+        .pr(ui_length(12.0))
+        .border_b_1()
+        .border_color(p.border_subtle.to_hsla())
+        .bg(p.background)
+        .window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(MouseButton::Left, |ev, window, _| {
+            crate::shell::handle_csd_titlebar_mouse_down(ev, window);
+        })
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(ui_length(10.0))
+        .child(
+            div()
+                .text_size(ui_length(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text.to_hsla())
+                .truncate()
+                .child(title.into()),
+        )
+        .child(actions_row)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
