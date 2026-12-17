@@ -2326,6 +2326,45 @@ pub fn ergonomic_switch_tile(
     })
 }
 
+/// Styles a `22px` bold monospace KPI numeral with a locked `22px` line-height so its visual
+/// digit bottom sits at a deterministic offset for optical bottom alignment inside [`inline_kpi_item`].
+pub fn inline_kpi_numeral(value: impl Into<SharedString>, color: Color) -> Div {
+    div()
+        .font_family("monospace")
+        .text_size(ui_length(22.0))
+        .line_height(ui_length(22.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(color.to_hsla())
+        .child(value.into())
+}
+
+/// Optical-bottom-aligned KPI cell pairing a `22px` numeral element (such as [`inline_kpi_numeral`]
+/// or an animated numeral transition) with a `12.2px` label.
+///
+/// Note: GPUI `0.2.2` does not pass font `first_baselines` to Taffy, so `.items_baseline()`
+/// falls back to raw box-bottom alignment. Locking `line_height(22px)` on the numeral and
+/// `line_height(14px) + pb(2.5px)` on the label inside `.items_end()` aligns the visual bottom
+/// pixels of digits (`0-9`) and CJK/Latin caption glyphs onto the same horizontal pixel row.
+pub fn inline_kpi_item(
+    p: &ThemePalette,
+    value_element: impl IntoElement,
+    label: impl Into<SharedString>,
+) -> Div {
+    div()
+        .flex()
+        .items_end()
+        .gap(ui_length(8.0))
+        .child(value_element)
+        .child(
+            div()
+                .text_size(ui_length(12.2))
+                .line_height(ui_length(14.0))
+                .pb(ui_length(2.5))
+                .text_color(p.muted.to_hsla())
+                .child(label.into()),
+        )
+}
+
 /// Flat, hairline-divided large-numeral KPI strip designed to sit inside `hero_card_with_glow`
 /// without nested box-in-box border clutter.
 pub fn inline_kpi_strip(
@@ -2348,30 +2387,16 @@ pub fn inline_kpi_strip(
             row = row.child(
                 div()
                     .w(px(1.0))
-                    .h(ui_length(22.0))
+                    .h(ui_length(18.0))
+                    .flex_none()
                     .bg(divider_c),
             );
         }
-        row = row.child(
-            div()
-                .flex()
-                .items_baseline()
-                .gap(ui_length(8.0))
-                .child(
-                    div()
-                        .font_family("monospace")
-                        .text_size(ui_length(22.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(p.text.to_hsla())
-                        .child(val.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(ui_length(12.2))
-                        .text_color(p.muted.to_hsla())
-                        .child(label.clone()),
-                ),
-        );
+        row = row.child(inline_kpi_item(
+            p,
+            inline_kpi_numeral(val.clone(), p.text),
+            label.clone(),
+        ));
     }
     row
 }

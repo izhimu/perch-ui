@@ -69,6 +69,21 @@ Perch 系列追求**高信噪比、克制沉稳、单调明度分层（Monotonic
 
 全局以 `BASE_REM_SIZE = 16.0` 为基准，所有组件宽高、内边距、间距、圆角与字号必须调用 `perch_ui::theme::ui_length(px)` 转换为 `gpui::Rems`，严禁在业务视图中硬编码不可缩放的 `px()` 字号或控件尺寸，从而天然支持全局界面缩放（紧凑 / 标准 / 舒适）。
 
+### 3.3 大小字混排与统计指标字面底对齐（Optical Bottom Alignment）
+
+在 GPUI `0.2.2` 中，`TaffyLayoutEngine` 未向 Taffy 注入字体基线度量（`first_baselines`），因此 Flex 容器上的 `.items_baseline()` 会退化为**行盒底边对齐**（与 `.items_end()` 等效）；同时 `paint_line` 将文字基线定位在 `(line_height + ascent - descent) / 2` 处。阿拉伯数字（`0–9`）无下行部（Descender），大字号默认行盒底部存在约 `6–9px` 空白，而小字号中文字符字面下缘会下探至西文基线以下约 `1.5–2px`。若直接横排混放不同字号且使用默认行高，会导致**大号统计数字明显悬空偏高、右侧小字标签下沉错位**。
+
+所有横向并排的“大号数值 + 小号标签/单位”组合必须遵守以下**光学字面底对齐规则**：
+
+1. **禁止裸用 `.items_baseline()` + 默认行高**：不同字号文本横向底部对齐时，外层 Flex 行统一显式声明 `.items_end()`，并为两侧文本显式锁死紧凑 `line_height` 与光学底补偿 `pb`。
+2. **Hero 大号统计条标准配方（`22px` 等宽数字 + `12px` 说明标签）**：
+   - 统一优先复用 `perch_ui::components::{inline_kpi_strip, inline_kpi_item, inline_kpi_numeral}`。
+   - **大号数值**：`font_family("monospace")` · `text_size(ui_length(22.0))` · **`line_height(ui_length(22.0))`** · `FontWeight::BOLD`（消除默认行高产生的底部冗余下行空白）。
+   - **小号标签**：`text_size(ui_length(12.0..12.2))` · **`line_height(ui_length(14.0))`** · **`pb(ui_length(2.5))`**（补偿大号数字盒底基线余量与汉字字面下缘，使数字底边与汉字/西文字面底缘严格落在同一水平像素行）。
+   - **组间分隔细线**：竖向 `1px` 分隔线高度取 `ui_length(18.0)` 并在外层条带 `.items_center()` 中垂直居中，与 `22px` 数字的约 `16px` 实际视觉字高匹配。
+3. **紧凑卡片行内混排配方（`14px` 数值 + `12px` 前缀/单位）**：
+   - 外层行使用 `.flex().items_end()`，`14px` 数值锁死 `.line_height(ui_length(16.0))`，`12px` 标签锁死 `.line_height(ui_length(14.0))`（两者基线距各自盒底均为 `2.0px`，零偏差对齐）。
+
 ---
 
 ## 4. 跨平台窗口外壳、控制按钮与关闭生命周期
@@ -184,7 +199,7 @@ Perch 系列在三大桌面操作系统上采用统一的 `appears_transparent: 
 
 1. **总览仪表盘母版（Dashboard Pattern）**：
    - 内容区最大宽度 `1040px`（窗口窄于 `860px` 时自动响应式折行）。
-   - 顶部采用 `hero_card_with_glow` 搭配 `inline_kpi_strip`（扁平细线分隔的大字号等宽指标条，杜绝盒中盒边框噪音）；下方配合 `2` 列高内聚实体卡片网格。
+   - 顶部采用 `hero_card_with_glow` 搭配 `inline_kpi_strip` / `inline_kpi_item` + `inline_kpi_numeral`（扁平细线分隔的大字号等宽指标条，遵循 §3.3 光学字面底对齐配方，杜绝盒中盒边框噪音与大小字高低错位）；下方配合 `2` 列高内聚实体卡片网格。
 2. **主从精细管理母版（Master-Detail Studio Pattern）**：
    - 左栏（`268px–300px`）：顶部带 `/` 快捷键提示与一键清空的 `TextInput` 搜索框 + 轻量筛选条 + 严格两行式列表。
    - 右栏（主详情工作台，`22px–26px` 充裕内边距）：顶部标题与编辑操作 → **中部 L1 核心焦点采用 `ergonomic_switch_tile`（整卡可点 `>= 54px` 弹簧开关磁贴矩阵）** → 底部 L3 渐进式披露技术凹槽。

@@ -57,7 +57,7 @@
 | :--- | :--- | :--- |
 | **`hero_card_with_glow`** | 圆角 `15px` (`radius_lg`) | 顶部主横幅容器：右上角渲染柔和径向光晕与两道 `1.25px` 脉冲扩散弧（经 `point_in_rounded_rect` 严格圆角内裁切，失焦 0 FPS 静止） |
 | **`hero_card_with_pulse`** / **`hero_card`** | 圆角 `15px` | 同心雷达环变体或纯静态 Hero 容器，适配总览页顶层状态聚合 |
-| **`inline_kpi_strip`** | 细线高 `22px` · 字号 `22px` | 扁平细线分隔的大字号等宽指标条，直接嵌入 Hero 容器内，消除“大卡套小卡”的边框噪音 |
+| **`inline_kpi_strip`** / **`inline_kpi_item`** | 细线高 `18px` · 字号 `22px` | 扁平细线分隔的大字号等宽指标条（内置 `22px/14px + pb 2.5px` 光学字面底对齐），消除盒中盒噪音与大小字基线错位 |
 | **`surface_card`** / **`surface_card_stretch`** | 圆角 `15px` · `1px` 描边 | 标准一级内容承载卡片，带随深浅模式自适应的轻量微阴影 |
 | **`section_card_header`** | 标题 `14px` · 副标题 `12px` | 卡片标准分节头部，统一标题、辅助说明与右侧动作区对齐节奏 |
 | **`progress_bar`** / **`animated_progress_bar`** | 轨道可配高度 · 全圆角胶囊 | 静态或带连续过渡插值的进度计量条，支持语义色动态切换 |
