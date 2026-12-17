@@ -207,14 +207,6 @@ pub struct FocusVisibleElement {
     builder: Option<Box<dyn FnOnce(bool) -> AnyElement + 'static>>,
 }
 
-impl IntoElement for FocusVisibleElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for FocusVisibleElement {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
@@ -603,14 +595,6 @@ pub struct ColorTransitionElement<const N: usize> {
     builder: Box<dyn Fn([Hsla; N]) -> AnyElement + 'static>,
 }
 
-impl<const N: usize> IntoElement for ColorTransitionElement<N> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl<const N: usize> Element for ColorTransitionElement<N> {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
@@ -765,14 +749,6 @@ pub struct TransitionElement {
     builder: Box<dyn Fn(f32) -> AnyElement + 'static>,
 }
 
-impl IntoElement for TransitionElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TransitionElement {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
@@ -890,14 +866,6 @@ pub struct EnterElement {
     duration: Duration,
     easing: fn(f32) -> f32,
     builder: Box<dyn Fn(f32) -> AnyElement + 'static>,
-}
-
-impl IntoElement for EnterElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for EnterElement {
@@ -1036,14 +1004,6 @@ impl PresenceElement {
     /// Tracks whether this presence element is still visible or animating out.
     pub fn track_active(mut self, tracker: Rc<Cell<bool>>) -> Self {
         self.active_tracker = Some(tracker);
-        self
-    }
-}
-
-impl IntoElement for PresenceElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }
@@ -1202,14 +1162,6 @@ pub enum CollapseLayoutState {
         inner: AnyElement,
         inner_layout_id: LayoutId,
     },
-}
-
-impl IntoElement for CollapseElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for CollapseElement {
@@ -1460,14 +1412,6 @@ pub struct SpinningIconElement {
     color: Color,
 }
 
-impl IntoElement for SpinningIconElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for SpinningIconElement {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
@@ -1566,14 +1510,6 @@ pub struct PulseDotElement {
     color: Color,
     active: bool,
     size_px: f32,
-}
-
-impl IntoElement for PulseDotElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for PulseDotElement {
@@ -1704,14 +1640,6 @@ pub struct AttentionIconElement {
     path: &'static str,
     size_px: f32,
     color: Color,
-}
-
-impl IntoElement for AttentionIconElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for AttentionIconElement {
@@ -1880,14 +1808,6 @@ pub struct SlidingSegmentedElement {
 pub struct SlidingSegmentedLayoutState {
     item_layout_ids: Vec<LayoutId>,
     pill_bounds: Bounds<Pixels>,
-}
-
-impl IntoElement for SlidingSegmentedElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for SlidingSegmentedElement {

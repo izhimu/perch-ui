@@ -103,6 +103,7 @@ fn surface_card_inner(
             offset: point(px(0.0), px(2.0)),
             blur_radius: px(10.0),
             spread_radius: px(0.0),
+            inset: false,
         }])
         .child(content)
 }
@@ -269,6 +270,7 @@ pub fn hero_card_with_glow(
             offset: point(px(0.0), px(3.0)),
             blur_radius: px(14.0),
             spread_radius: px(0.0),
+            inset: false,
         }])
         .overflow_hidden()
         .child(ambient_glow_layer)
@@ -350,6 +352,7 @@ pub fn hero_card_with_pulse(
             offset: point(px(0.0), px(3.0)),
             blur_radius: px(14.0),
             spread_radius: px(0.0),
+            inset: false,
         }])
         .overflow_hidden()
         .child(radar_canvas)
@@ -2341,7 +2344,7 @@ pub fn inline_kpi_numeral(value: impl Into<SharedString>, color: Color) -> Div {
 /// Optical-bottom-aligned KPI cell pairing a `22px` numeral element (such as [`inline_kpi_numeral`]
 /// or an animated numeral transition) with a `12.2px` label.
 ///
-/// Note: GPUI `0.2.2` does not pass font `first_baselines` to Taffy, so `.items_baseline()`
+/// Note: GPUI `0.3.0` does not pass font `first_baselines` to Taffy, so `.items_baseline()`
 /// falls back to raw box-bottom alignment. Locking `line_height(22px)` on the numeral and
 /// `line_height(14px) + pb(2.5px)` on the label inside `.items_end()` aligns the visual bottom
 /// pixels of digits (`0-9`) and CJK/Latin caption glyphs onto the same horizontal pixel row.

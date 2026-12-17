@@ -1,8 +1,8 @@
-//! Superset UTF-16 IME `TextInput` component for GPUI `0.2.2`, combining password masking/reveal,
+//! Superset UTF-16 IME `TextInput` component for GPUI `0.3.0`, combining password masking/reveal,
 //! clear button, leading icon, compact borderless mode, monospace toggle, horizontal viewport
 //! scrolling, and focused-only breathing caret.
 //!
-//! Adapted from Zed's GPUI `0.2.2` `examples/input.rs` (`licenses/gpui-input-APACHE-2.0.txt`).
+//! Adapted from Zed's GPUI `examples/input.rs` (`licenses/gpui-input-APACHE-2.0.txt`).
 
 use std::{borrow::Cow, ops::Range, rc::Rc, time::Instant};
 
@@ -282,8 +282,8 @@ impl TextInput {
         cx.notify();
     }
 
-    pub fn focus(&self, window: &mut Window) {
-        window.focus(&self.focus_handle);
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
     }
 
     fn content_byte_to_display_byte(&self, byte_idx: usize) -> usize {
@@ -355,7 +355,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         self.is_selecting = true;
         if event.click_count >= 2 {
             self.move_to(0, cx);
@@ -655,14 +655,6 @@ struct PrepaintState {
     scroll_offset: Pixels,
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -889,6 +881,8 @@ impl Element for TextElement {
             let _ = line.paint(
                 point(bounds.left() - scroll_offset, bounds.top()),
                 window.line_height(),
+                gpui::TextAlign::Left,
+                None,
                 window,
                 cx,
             );
@@ -968,11 +962,11 @@ impl Render for TextInput {
 
         let on_clear = Rc::new(cx.listener(|this, _, window, cx| {
             this.clear(cx);
-            window.focus(&this.focus_handle);
+            window.focus(&this.focus_handle, cx);
         }));
         let on_toggle_reveal = Rc::new(cx.listener(|this, _, window, cx| {
             this.revealed = !this.revealed;
-            window.focus(&this.focus_handle);
+            window.focus(&this.focus_handle, cx);
             cx.notify();
         }));
 

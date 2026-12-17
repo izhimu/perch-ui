@@ -2,7 +2,7 @@
 
 [![Rust Edition 2024](https://img.shields.io/badge/Rust-Edition%202024-1d202a)](https://www.rust-lang.org/)
 [![Forbid Unsafe](https://img.shields.io/badge/unsafe-forbidden-2f7d55)](#核心特性)
-[![GPUI 0.2.2](https://img.shields.io/badge/GPUI-0.2.2-4c6ef5)](https://www.gpui.rs/)
+[![GPUI 0.3.0](https://img.shields.io/badge/GPUI-0.3.0-4c6ef5)](https://www.gpui.rs/)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows-455a64)](#跨平台外壳与动效阶梯)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2f7d55)](LICENSE)
 
@@ -100,15 +100,12 @@
 
 ```toml
 [dependencies]
-gpui = "=0.2.2"
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 perch-ui = { git = "https://github.com/izhimu/perch-ui.git" }
 
-[target.'cfg(unix)'.dependencies]
-# gpui 0.2.2 依赖链中的 xattr 0.2.3 需要 libc::ENOATTR（在 libc 0.2.190+ 中移除）
-libc = ">=0.2.155, <=0.2.189"
-
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+gpui_platform = { version = "=0.3.0", features = ["runtime_shaders"] }
 ```
 
 ### 2. 上层实现专属主题并挂载组件
