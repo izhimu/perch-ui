@@ -133,7 +133,23 @@ Perch 系列在三大桌面操作系统上采用统一的 `appears_transparent: 
 - 当在 Linux Wayland/X11 平铺窗口管理器（Hyprland、Sway、i3、KDE Tile 等）中收到 `Decorations::Client { tiling }` 贴边标记时，**凡贴靠屏幕或相邻窗口的边角自动切为 `0px` 直角**，未贴靠的自由角保留 `14px` 圆角。
 - **Canvas 圆角防溢出**：任何在卡片内使用 `gpui::canvas` 绘制的几何图形（如 `hero_card_with_glow` 的雷达扩散圆弧），落笔点必须经 `point_in_rounded_rect(lx, ly, w, h, radius)` 判定，严禁线条刺出圆角边界。
 
-### 5.3 无边框八向缩放手柄（`window_resize_handles`）
+### 5.3 GPUI 圆角容器子层背景防尖角溢出规范（Child Corner Clipping Guard）
+
+在 GPUI `0.2.2` 渲染管线（`gpui::Style::overflow_mask` 与 `Style::paint`）中，`.overflow_hidden()` 生成的 `ContentMask<Pixels>` **仅为轴对齐矩形裁剪框**（按边框宽度向内收缩 `1px`），**不会对子元素的 `.bg(...)` 矩形填充执行圆角几何裁剪**；同时绘制顺序固定为“① 父级圆角背景 → ② 全部子元素 → ③ 父级 `1px` 圆角描边”。若任何触及圆角父容器四角的子元素携带直角非透明 `.bg(...)`，其 `90°` 直角像素会在 `[1px..5px]` 区域刺出父级圆角描边弧线外，形成四角直角尖点。
+
+所有基于 `perch-ui` 的窗口外壳与圆角模态容器必须严格遵守以下三条防尖角约束：
+
+1. **主窗口双栏贴角强制绑定 `inner_window_corner_radii(window, 14.0)`（`13.0px`）**：
+   - 外层 `framed` 容器绑定 `outer_corners`（`14.0px`），仅在 `Decorations::Client` 且非最大化/全屏时绘制 `.border_1()`；当合成器高斯模糊激活时，外层 `framed` 底色取 `Color::TRANSPARENT` 防止半透明双层叠色。
+   - **左侧通高导航栏（`panel` 底色，触及左上角与左下角）**：必须显式设置 `.rounded_tl(inner.top_left).rounded_bl(inner.bottom_left)`。
+   - **右侧主工作区列（`background` 底色，触及右上角与右下角）**：必须显式设置 `.rounded_tr(inner.top_right).rounded_br(inner.bottom_right)` 并统一承载 `.bg(p.background)`。
+2. **贴角孙级容器禁止重复铺设直角实底**：
+   - 右侧主列内部的 `44px` 顶栏（`perch_ui::components::unified_topbar`）及主从视图内部的子滚动面板（如 `left_rail` / `right_detail`）默认保持透明底色以直接透出右侧主列已圆角化的 `p.background`，**严禁**在触及右上角或右下角的孙级节点上重复添加无圆角的 `.bg(p.background)`。
+   - 若圆角复合组件内部确实包含触及外框边角的异色子块（例如 `settings_workbench_modal` `14px` 外框下的左分类轨 `panel` 与右滚动区 `background`，或 `theme_mini_preview` `8px` 外框下的迷你侧栏），必须对触及外角的子块显式设置 `R_outer - 1px`（`13px` / `7px`）的对应单角圆角。
+3. **八向缩放手柄与裁剪框同级解耦**：
+   - 最外层返回无背景、无边框的透明定位根 `div().size_full().relative().child(framed).children(window_resize_handles(window))`，确保 `5px` 边缘与 `10×10px` 角落拖拽热区完整覆盖最外圈 `1px` 描边而不被 `framed` 的 `overflow_hidden` 内缩裁剪。
+
+### 5.4 无边框八向缩放手柄（`window_resize_handles`）
 
 在 CSD 窗口根视图顶层挂载 `window_resize_handles(window)`：
 
@@ -189,11 +205,11 @@ Perch 系列在三大桌面操作系统上采用统一的 `appears_transparent: 
    204px–216px 通高侧栏 (`panel`)                  主画布 (`background`)
 ```
 
-- **左侧通高导航栏（`perch_ui::shell::SIDEBAR_WIDTH = 208px`，`panel` 底色 + 右侧 `1px` `border_subtle`）**：
+- **左侧通高导航栏（`perch_ui::shell::SIDEBAR_WIDTH = 208px`，`panel` 底色 + 右侧 `1px` `border_subtle` + 左上/左下 `inner_window_corner_radii` `13px` 内圆角）**：
   - 中部采用 `sidebar_nav_track`（单行高 `39px`，激活态带左侧 `3×18px` 品牌色发光竖条与 `200ms` 滑动背景胶囊）。
   - 底部直接使用公共组件 `perch_ui::components::sidebar_footer_bar`（左侧安静状态点胶囊 + 右侧 `34×34px` `settings_trigger_button` 独立设置齿轮图标按钮）。
-- **右侧顶部 `44px` 统一顶栏（`perch_ui::components::unified_topbar` / `UNIFIED_HEADER_HEIGHT = 44.0`）**：
-  - 左侧仅展示当前视图简洁主标题，不堆砌冗长路径或二级说明；右侧仅放置当前视图最核心的 1–2 个全局操作、深浅色切换按钮及（`perch_ui::shell::uses_custom_window_controls` 判定下的）`window_controls`。
+- **右侧主工作区列（`background` 底色 + 右上/右下 `inner_window_corner_radii` `13px` 内圆角）与顶部 `44px` 统一顶栏（`perch_ui::components::unified_topbar` / `UNIFIED_HEADER_HEIGHT = 44.0`）**：
+  - `unified_topbar` 本身不铺设直角背景，直接透出右侧主列已带右上内圆角的 `background` 底色，从根源避免右上角直角底色刺出窗口圆角描边；左侧仅展示当前视图简洁主标题，右侧仅放置当前视图最核心的 1–2 个全局操作、深浅色切换按钮及（`perch_ui::shell::uses_custom_window_controls` 判定下的）`window_controls`。
 
 ### 7.2 三种标准内容区母版与公共组件映射
 

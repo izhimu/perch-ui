@@ -2438,7 +2438,6 @@ pub fn unified_topbar(
         .pr(ui_length(12.0))
         .border_b_1()
         .border_color(p.border_subtle.to_hsla())
-        .bg(p.background)
         .window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, |ev, window, _| {
             crate::shell::handle_csd_titlebar_mouse_down(ev, window);
@@ -2723,6 +2722,8 @@ pub fn theme_mini_preview(preview: &ThemePalette) -> Div {
             div()
                 .w(ui_length(20.0))
                 .h_full()
+                .rounded_tl(ui_length(7.0))
+                .rounded_bl(ui_length(7.0))
                 .p(ui_length(4.0))
                 .bg(preview.panel)
                 .border_r_1()
@@ -3023,6 +3024,7 @@ pub fn settings_workbench_modal(
     let subtitle: SharedString = subtitle.into();
     let nav_eyebrow: SharedString = nav_eyebrow.into();
     let prog = progress.clamp(0.0, 1.0);
+    let has_bottom_feedback = bottom_feedback.is_some();
     let on_close = Rc::new(on_close);
     let on_close_backdrop = Rc::clone(&on_close);
     let on_close_btn = Rc::clone(&on_close);
@@ -3154,6 +3156,7 @@ pub fn settings_workbench_modal(
                                 .w(ui_length(206.0))
                                 .max_w(relative(0.35))
                                 .flex_none()
+                                .when(!has_bottom_feedback, |d| d.rounded_bl(ui_length(13.0)))
                                 .bg(p.panel)
                                 .border_r_1()
                                 .border_color(p.border_subtle.to_hsla())
@@ -3241,6 +3244,7 @@ pub fn settings_workbench_modal(
                                 .flex_1()
                                 .min_w_0()
                                 .min_h_0()
+                                .when(!has_bottom_feedback, |d| d.rounded_br(ui_length(13.0)))
                                 .overflow_y_scroll()
                                 .bg(p.background)
                                 .p(ui_length(24.0))
