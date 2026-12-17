@@ -2404,6 +2404,243 @@ pub fn inline_kpi_strip(
     row
 }
 
+/// Standard `1px × 16px` vertical hairline separator placed between topbar trailing tools
+/// and custom window controls (`—` `□` `×`), ensuring identical spacing across all Perch apps.
+pub fn topbar_window_controls_divider(p: &ThemePalette) -> Div {
+    div()
+        .px(ui_length(3.0))
+        .flex()
+        .items_center()
+        .child(div().w(px(1.0)).h(ui_length(16.0)).bg(p.border_subtle))
+}
+
+/// Unified `28×28px` micro-surface square icon utility button (`surface` bg, `1px border_subtle`,
+/// `8px` radius, `13.5px` icon, `elevated` hover) for the `44px` topbar trailing cluster.
+pub fn topbar_icon_button(
+    id: impl Into<ElementId>,
+    p: &ThemePalette,
+    icon: IconName,
+    tooltip: Option<SharedString>,
+    active: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let base_bg = if active { p.elevated } else { p.surface };
+    let hover_bg = p.elevated;
+    let press_bg = p.hover;
+    let border_c = if active { p.accent } else { p.border_subtle };
+    let hover_border = p.border;
+    let accent_c = p.accent;
+    let icon_fg = if active { p.text } else { p.muted };
+    let icon_hover_fg = p.text;
+    let el_id: ElementId = id.into();
+    let grp_id: SharedString = format!("{el_id:?}-topbar-ic-grp").into();
+
+    with_focus_visible(move |show_focus| {
+        let grp_for_hover = grp_id.clone();
+        div()
+            .id(el_id.clone())
+            .group(grp_id.clone())
+            .tab_index(0)
+            .w(ui_length(28.0))
+            .h(ui_length(28.0))
+            .rounded(ui_length(8.0))
+            .bg(base_bg)
+            .border_1()
+            .border_color(border_c.to_hsla())
+            .when(show_focus, |d| {
+                d.focus(move |s| s.border_color(accent_c.to_hsla()))
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border.to_hsla()))
+            .active(move |s| s.bg(press_bg))
+            .when_some(tooltip, |d, tip| d.tooltip(text_tooltip(tip)))
+            .on_click(on_click)
+            .child(
+                gpui::svg()
+                    .path(icon.path())
+                    .w(ui_length(13.5))
+                    .h(ui_length(13.5))
+                    .flex_none()
+                    .text_color(icon_fg.to_hsla())
+                    .group_hover(grp_for_hover, move |s| {
+                        s.text_color(icon_hover_fg.to_hsla())
+                    }),
+            )
+            .into_any_element()
+    })
+}
+
+/// Unified `28px`-tall micro-surface badge utility button (e.g. `中` / `EN` language switch)
+/// matching [`topbar_icon_button`] geometry (`min_w: 28px`, `h: 28px`, `rounded: 8px`,
+/// `surface` bg, `1px border_subtle`).
+pub fn topbar_badge_button(
+    id: impl Into<ElementId>,
+    p: &ThemePalette,
+    badge_text: impl Into<SharedString>,
+    tooltip: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let badge_text: SharedString = badge_text.into();
+    let base_bg = p.surface;
+    let hover_bg = p.elevated;
+    let press_bg = p.hover;
+    let border_c = p.border_subtle;
+    let hover_border = p.border;
+    let accent_c = p.accent;
+    let fg = p.muted;
+    let hover_fg = p.text;
+    let el_id: ElementId = id.into();
+    let grp_id: SharedString = format!("{el_id:?}-topbar-bdg-grp").into();
+
+    with_focus_visible(move |show_focus| {
+        let grp_for_hover = grp_id.clone();
+        let txt = badge_text.clone();
+        div()
+            .id(el_id.clone())
+            .group(grp_id.clone())
+            .tab_index(0)
+            .min_w(ui_length(28.0))
+            .h(ui_length(28.0))
+            .px(ui_length(7.0))
+            .rounded(ui_length(8.0))
+            .bg(base_bg)
+            .border_1()
+            .border_color(border_c.to_hsla())
+            .when(show_focus, |d| {
+                d.focus(move |s| s.border_color(accent_c.to_hsla()))
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border.to_hsla()))
+            .active(move |s| s.bg(press_bg))
+            .when_some(tooltip, |d, tip| d.tooltip(text_tooltip(tip)))
+            .on_click(on_click)
+            .child(
+                div()
+                    .text_size(ui_length(11.0))
+                    .line_height(ui_length(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(fg.to_hsla())
+                    .group_hover(grp_for_hover, move |s| s.text_color(hover_fg.to_hsla()))
+                    .child(txt),
+            )
+            .into_any_element()
+    })
+}
+
+/// Unified `28px`-tall compact search / command palette trigger pill (`surface` bg,
+/// `1px border_subtle`, `8px` radius, left `13px` Search icon + `12px` placeholder +
+/// optional trailing `⌘K` / `/` shortcut keycap) shared across all Perch Suite topbars.
+pub fn topbar_search_trigger(
+    id: impl Into<ElementId>,
+    p: &ThemePalette,
+    placeholder: impl Into<SharedString>,
+    shortcut_key: Option<&'static str>,
+    use_cmd_icon: bool,
+    tooltip: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let placeholder: SharedString = placeholder.into();
+    let base_bg = p.surface;
+    let hover_bg = p.elevated;
+    let press_bg = p.hover;
+    let border_c = p.border_subtle;
+    let hover_border = p.border;
+    let accent_c = p.accent;
+    let kbd_bg = p.panel;
+    let kbd_border = p.border_subtle;
+    let subtle_fg = p.subtle_text;
+    let fg = p.muted;
+    let hover_fg = p.text;
+    let el_id: ElementId = id.into();
+    let grp_id: SharedString = format!("{el_id:?}-topbar-srch-grp").into();
+
+    with_focus_visible(move |show_focus| {
+        let grp_icon = grp_id.clone();
+        let grp_txt = grp_id.clone();
+        let ph = placeholder.clone();
+        div()
+            .id(el_id.clone())
+            .group(grp_id.clone())
+            .tab_index(0)
+            .h(ui_length(28.0))
+            .pl(ui_length(9.0))
+            .pr(ui_length(if shortcut_key.is_some() { 6.0 } else { 10.0 }))
+            .gap(ui_length(10.0))
+            .rounded(ui_length(8.0))
+            .bg(base_bg)
+            .border_1()
+            .border_color(border_c.to_hsla())
+            .when(show_focus, |d| {
+                d.focus(move |s| s.border_color(accent_c.to_hsla()))
+            })
+            .flex()
+            .items_center()
+            .justify_between()
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border.to_hsla()))
+            .active(move |s| s.bg(press_bg))
+            .when_some(tooltip, |d, tip| d.tooltip(text_tooltip(tip)))
+            .on_click(on_click)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(ui_length(6.0))
+                    .child(
+                        gpui::svg()
+                            .path(IconName::Search.path())
+                            .w(ui_length(13.0))
+                            .h(ui_length(13.0))
+                            .flex_none()
+                            .text_color(fg.to_hsla())
+                            .group_hover(grp_icon, move |s| s.text_color(hover_fg.to_hsla())),
+                    )
+                    .child(
+                        div()
+                            .text_size(ui_length(12.0))
+                            .line_height(ui_length(14.0))
+                            .text_color(fg.to_hsla())
+                            .group_hover(grp_txt, move |s| s.text_color(hover_fg.to_hsla()))
+                            .whitespace_nowrap()
+                            .child(ph),
+                    ),
+            )
+            .when_some(shortcut_key, |d, key_label| {
+                d.child(
+                    div()
+                        .h(ui_length(18.0))
+                        .px(ui_length(4.5))
+                        .gap(ui_length(2.5))
+                        .rounded(ui_length(4.5))
+                        .bg(kbd_bg)
+                        .border_1()
+                        .border_color(kbd_border.to_hsla())
+                        .flex()
+                        .items_center()
+                        .when(use_cmd_icon, |k| {
+                            k.child(svg_icon(IconName::CmdClover, 8.5, subtle_fg))
+                        })
+                        .child(
+                            div()
+                                .font_family("monospace")
+                                .text_size(ui_length(9.5))
+                                .line_height(ui_length(11.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(subtle_fg.to_hsla())
+                                .child(key_label),
+                        ),
+                )
+            })
+            .into_any_element()
+    })
+}
+
 /// Unified `44px` frameless right-column header bar with title, high-frequency trailing actions,
 /// drag/double-click zoom dispatch, and optional platform-aware `window_controls`.
 pub fn unified_topbar(
@@ -2412,6 +2649,11 @@ pub fn unified_topbar(
     trailing_actions: Vec<AnyElement>,
     csd_window_controls: Option<Div>,
 ) -> Div {
+    let right_pad = if csd_window_controls.is_some() {
+        10.0
+    } else {
+        18.0
+    };
     let mut actions_row = div()
         .flex()
         .items_center()
@@ -2423,14 +2665,9 @@ pub fn unified_topbar(
         actions_row = actions_row.child(act);
     }
     if let Some(controls) = csd_window_controls {
-        actions_row = actions_row.child(
-            div()
-                .pl(ui_length(6.0))
-                .ml(ui_length(2.0))
-                .border_l_1()
-                .border_color(p.border_subtle.to_hsla())
-                .child(controls),
-        );
+        actions_row = actions_row
+            .child(topbar_window_controls_divider(p))
+            .child(controls);
     }
 
     div()
@@ -2438,7 +2675,7 @@ pub fn unified_topbar(
         .h(ui_length(crate::shell::UNIFIED_HEADER_HEIGHT))
         .flex_none()
         .pl(ui_length(22.0))
-        .pr(ui_length(12.0))
+        .pr(ui_length(right_pad))
         .border_b_1()
         .border_color(p.border_subtle.to_hsla())
         .window_control_area(WindowControlArea::Drag)

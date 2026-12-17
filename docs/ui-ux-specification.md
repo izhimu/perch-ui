@@ -98,18 +98,40 @@ Perch 系列在三大桌面操作系统上采用统一的 `appears_transparent: 
 | **Windows** | `appears_transparent: true` | **右上角渲染 `perch_ui::components::window_controls`**（绑定 `WindowControlArea::{Min, Max, Close}`，完整兼容 Win11 悬停分屏布局 Snap Layouts 与 Aero Snap） | 原生 DWM 接管拖拽与贴边分屏；同步调用 `DwmSetWindowAttribute` 写入沉浸式深色 (`20`)、原生圆角偏好 `DWMWCP_ROUND (33)` 与边框色 (`34`)；启动时校验 `ShowWindow(SW_SHOWNORMAL)` |
 | **Linux** | `WindowDecorations::Client` (CSD) | **CSD 模式下渲染右上角 `window_controls`**；若运行于强制服务端装饰（SSD）的窗口管理器下，自动隐藏自绘三键防止双标题栏 | 顶栏空白区左键单击调用 `window.start_window_move()`，双击调用 `window.zoom_window()` |
 
-### 4.2 自绘控制三键规格（`window_controls`）
+### 4.2 顶栏右侧工具簇与自绘窗口控制区统一标准（Topbar Trailing Cluster & `window_controls`）
 
-- **单键几何**：宽 `34px` × 高 `28px`，圆角 `7px`，间距 `2px`，内部矢量图标 `12×12px`（`WinMin`、`WinMax` / `WinRestore`、`WinClose`）。
-- **视觉反馈**：
-  - 窗口处于焦点时图标采用 `muted.mix(text, 0.35)`，窗口失焦时自动降为 `subtle_text` 传达非活跃态。
-  - 最小化与最大化键悬停采用低透明度中性底色；**关闭键悬停固定采用警示红 `#E04F54` 配纯白图标**，按下态加深 `16%`。
-  - 按钮容器必须阻断左键 `on_mouse_down` 冒泡，防止点击按钮误触发顶栏拖拽。
+为彻底消除不同应用在顶栏右上角出现“裸露无底色图标与有边框徽章混搭”、“搜索框形态各异”或“分割线与三键边距不一致”的视觉割裂，Perch 系列所有桌面应用（Quaker、Waldo、Preen 等）在 `44px` 统一顶栏（`UNIFIED_HEADER_HEIGHT = 44.0`）右侧**必须严格遵循同一套微表面几何、固定顺序与分割边距**：
 
-### 4.3 关闭按钮与驻留托盘生命周期
+```text
+  ... 顶栏拖拽区 ...   [可选业务状态胶囊]  [🔍 搜索… ⌘K]  [中]  [☀]  [🔔]  │  [ ─ ] [ □ ] [ × ]
+                       └─ h:28px r:8px ─┘ └─ h:28px r:8px ┴── 28×28px r:8px ┘ │  └── 34×28px r:7px ──┘
+                                            组内统一间距 gap: 6px             1×16px      pr: 10px
+```
+
+1. **统一 `28px` 微表面高度与 `8px` 圆角（消除 Ghost 裸图标与实底按钮混搭）**：
+   - 顶栏右侧所有工具控件统一锁定高度 **`28px`**、圆角 **`8px`**、底色 **`surface`**、描边 **`1px border_subtle`**（悬停升至 `elevated` + `border`，按下 `hover`），组内水平间距统一 **`gap: 6px`**。
+   - **严禁在同一顶栏工具簇内混用无边框透明 `Ghost` 裸图标与有边框实底按钮**。
+   - 公共组件映射：
+     - **命令/全局搜索触发胶囊**：统一复用 `perch_ui::components::topbar_search_trigger`（高 `28px` · 圆角 `8px` · 左侧 `13px` `Search` 图标 + `12px` 简洁文案 `"搜索…"` / `"Search…"` + 右侧内嵌 `18px` 高 `panel` 底色快捷键帽如 `⌘K` 或 `/`）。
+     - **单字/短码状态切换键（如中英文 `中` / `EN`）**：统一复用 `perch_ui::components::topbar_badge_button`（`min_w: 28px` · `h: 28px` · `px: 7px` · 圆角 `8px` · `11px Semibold`）。
+     - **方形单图标工具键（如深浅色 `Sun` / `Moon`、通知 `Bell`）**：统一复用 `perch_ui::components::topbar_icon_button`（`28×28px` · 圆角 `8px` · 内部图标 `13.5×13.5px` `muted`，悬停提亮至 `text`）。
+     - **可选业务状态/更新胶囊**（如运行态资源胶囊、新版本提醒胶囊）：高度同样严格对齐为 **`28px`**、圆角 **`8px`**，置于搜索胶囊左侧。
+2. **固定从左到右排列顺序**：
+   - 严格固定为：**`[可选业务状态/更新胶囊]` → `[搜索触发胶囊]` → `[语言切换 (如有)]` → `[深浅色切换]` → `[通知中心 (如有)]` → `[1×16px 竖向分割线]` → `[最小化 / 最大化 / 关闭三键]`**。
+3. **统一分割线与自绘控制三键规格（`topbar_window_controls_divider` + `window_controls`）**：
+   - **顶栏右内边距**：当显示自绘三键（`uses_custom_window_controls(window) == true`）时，顶栏最右侧 `pr` 统一锁定为 **`10px`**（无自绘三键时为 `18px`）。
+   - **竖向分割线**：工具簇与窗口三键之间统一插入 `topbar_window_controls_divider(p)`（外层 `px: 3px` 配合父级 `gap: 6px` 形成左右各 `9px` 对称呼吸间距，内部 `1px × 16px` `border_subtle` 细线垂直居中）。
+   - **单键几何（`window_controls`）**：全系列 100% 复用 `perch_ui::components::window_controls`，严禁各应用私自手写三键；单键宽 **`34px` × 高 `28px`**，圆角 **`7px`**，三键间距 **`2px`**，内部矢量图标 **`12×12px`**（`WinMin`、`WinMax` / `WinRestore`、`WinClose`）。
+   - **视觉反馈**：
+     - 窗口处于焦点时三键图标统一采用 `muted.mix(text, 0.35)`（关闭键在常规静止态下与最小化、最大化保持完全一致的克制灰阶，不提前发亮抢戏）；窗口失焦时自动降为 `subtle_text` 传达非活跃态。
+     - 最小化与最大化键悬停采用低透明度中性底色；**关闭键悬停固定采用警示红 `#E04F54` 配纯白图标**，按下态加深 `16%`。
+     - 按钮容器必须阻断左键 `on_mouse_down` 冒泡，防止点击按钮误触发顶栏拖拽。
+
+### 4.3 关闭按钮、确认弹窗与驻留托盘生命周期
 
 - **无后台常驻职责的纯桌面工具**：点击关闭默认直接退出进程（或提供可选托盘偏好）。
-- **含后台守护进程或服务职责的应用**：拦截 `on_window_should_close`，支持隐藏至系统托盘（首次关闭可弹出带“记住我的选择”的轻量确认层）。
+- **含后台守护进程或服务职责的应用**：拦截 `on_window_should_close`，支持隐藏至系统托盘；首次关闭弹出全系列统一的 **`440px` 关闭确认弹窗**（标题 `"关闭 <App>"` / `"Close <App>"`，`22×18px` 内边距，`15px` 圆角，`surface` 底色 + `border_strong` 描边 + `shadow_xl`；复选框文案固定为简洁的 **`"记住我的选择"` / `"Remember my choice"`**，不附加括号补充说明；底部右对齐 `[取消 (Ghost), 退出 <App> (Outline), 收起到托盘 (Primary)]`）。
+- **驻留系统托盘菜单三段式精简标准**：所有常驻托盘菜单统一划分为 **上（1–2 行只读核心状态） / 中（高频快捷操作，动态名称强制字符宽度截断防撑宽） / 下（按需新版本提示 + `设置…` + `退出 <App>`）** 三段。
 - **隐藏/关闭前的定时器清理红线**：在隐藏或销毁窗口前，**必须调用 `perch_ui::motion::cancel_throttled_refreshes_for_window(window, cx)`** 取消该窗口关联的全部节流刷新任务，杜绝后台驻留期间产生无效前台唤醒。
 
 ---
@@ -191,7 +213,7 @@ Perch 系列在三大桌面操作系统上采用统一的 `appears_transparent: 
 
 ```text
 ┌──────────────────┬──────────────────────────────────────────────────────┐
-│ [● ● ●] (macOS)  │ 视图主标题                     [高频动作] [☾] [─ □ ×]│ <- 44px 统一轻量顶栏
+│ [● ● ●] (macOS)  │ 视图主标题          [可选状态] [🔍 搜索… ⌘K] [中][☀]│[─ □ ×]│ <- 44px 统一轻量顶栏
 │ 品牌徽标 + 名称   ├──────────────────────────────────────────────────────┤
 │                  │                                                      │
 │ ┃ 总览           │   主工作区画布 (自适应滚动 / 主从双栏)                 │
@@ -209,7 +231,7 @@ Perch 系列在三大桌面操作系统上采用统一的 `appears_transparent: 
   - 中部采用 `sidebar_nav_track`（单行高 `39px`，激活态带左侧 `3×18px` 品牌色发光竖条与 `200ms` 滑动背景胶囊）。
   - 底部直接使用公共组件 `perch_ui::components::sidebar_footer_bar`（左侧安静状态点胶囊 + 右侧 `34×34px` `settings_trigger_button` 独立设置齿轮图标按钮）。
 - **右侧主工作区列（`background` 底色 + 右上/右下 `inner_window_corner_radii` `13px` 内圆角）与顶部 `44px` 统一顶栏（`perch_ui::components::unified_topbar` / `UNIFIED_HEADER_HEIGHT = 44.0`）**：
-  - `unified_topbar` 本身不铺设直角背景，直接透出右侧主列已带右上内圆角的 `background` 底色，从根源避免右上角直角底色刺出窗口圆角描边；左侧仅展示当前视图简洁主标题，右侧仅放置当前视图最核心的 1–2 个全局操作、深浅色切换按钮及（`perch_ui::shell::uses_custom_window_controls` 判定下的）`window_controls`。
+  - `unified_topbar` 本身不铺设直角背景，直接透出右侧主列已带右上内圆角的 `background` 底色，从根源避免右上角直角底色刺出窗口圆角描边；左侧展示当前视图简洁主标题，右侧遵循 §4.2 统一放置 `28px` 微表面工具簇（`topbar_search_trigger`、`topbar_badge_button`、`topbar_icon_button`）、`topbar_window_controls_divider` 与（`perch_ui::shell::uses_custom_window_controls` 判定下的）`window_controls`。
 
 ### 7.2 三种标准内容区母版与公共组件映射
 

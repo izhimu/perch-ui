@@ -41,8 +41,9 @@
 
 | 组件函数 | 几何与圆角基准 | 功能与交互说明 |
 | :--- | :--- | :--- |
-| **`unified_topbar`** | 高 `44px` (`UNIFIED_HEADER_HEIGHT`) | 右栏一体化顶栏，集成主标题、右侧高频动作槽、空白区拖拽/双击缩放及可选 CSD 控制三键 |
-| **`window_controls`** | 单键 `34×28px` · 圆角 `7px` | 最小化、最大化/还原、关闭三键（绑定 `WindowControlArea`，关闭悬停固定警示红 `#E04F54`，失焦自动降对比） |
+| **`unified_topbar`** | 高 `44px` (`UNIFIED_HEADER_HEIGHT`) | 右栏一体化顶栏，集成主标题、右侧 `28px` 微表面工具簇、空白区拖拽/双击缩放及可选 CSD 控制三键 |
+| **`topbar_search_trigger`** / **`topbar_icon_button`** / **`topbar_badge_button`** | 高 `28px` · 圆角 `8px` | 顶栏右侧统一微表面工具簇（`surface` 底色 + `1px border_subtle`）：搜索/命令触发胶囊（含 `⌘K` 键帽）、`28×28px` 方形图标键与 `中/EN` 徽章键 |
+| **`topbar_window_controls_divider`** / **`window_controls`** | 分割线 `1×16px` / 单键 `34×28px` | 顶栏工具簇与窗口三键之间的标准竖向分割线，以及最小化、最大化/还原、关闭三键（关闭悬停固定警示红 `#E04F54`，失焦自动降对比） |
 | **`window_corner_radii`** | 窗口 `14px` / 内层遮罩 `13px` | 感知最大化、全屏及 Linux 平铺窗口管理器四边贴靠状态，贴靠边角自动归零为 `0px` 直角 |
 | **`window_resize_handles`** | 四边 `5px` / 四角 `10×10px` | CSD 无边框八向隐形缩放热区，最大化或对应边贴靠平铺时自动卸载 |
 | **`sidebar_nav_track`** / **`sidebar_nav_item`** | 行高 `39px` · 胶囊圆角 `11px` | 垂直滑动导航轨，激活项带 `3×18px` 发光竖条、`200ms` 平滑跟手胶囊及可选计数徽章 |

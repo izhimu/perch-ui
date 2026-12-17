@@ -48,19 +48,38 @@ actions!(
     ]
 );
 
+fn secondary_key_binding<A: gpui::Action>(
+    keystrokes: &str,
+    action: A,
+    context: Option<&str>,
+    cx: &App,
+) -> KeyBinding {
+    let context_predicate =
+        context.map(|ctx| gpui::KeyBindingContextPredicate::parse(ctx).unwrap().into());
+    KeyBinding::load(
+        keystrokes,
+        Box::new(action),
+        context_predicate,
+        false,
+        None,
+        cx,
+    )
+    .unwrap()
+}
+
 /// Registers standard single-line editing & IME key bindings under `PerchTextInput`.
 pub fn bind_text_input_keys(cx: &mut App) {
-    cx.bind_keys([
+    let bindings = [
         KeyBinding::new("backspace", Backspace, Some(TEXT_INPUT_KEY_CONTEXT)),
         KeyBinding::new("delete", Delete, Some(TEXT_INPUT_KEY_CONTEXT)),
         KeyBinding::new("left", Left, Some(TEXT_INPUT_KEY_CONTEXT)),
         KeyBinding::new("right", Right, Some(TEXT_INPUT_KEY_CONTEXT)),
         KeyBinding::new("shift-left", SelectLeft, Some(TEXT_INPUT_KEY_CONTEXT)),
         KeyBinding::new("shift-right", SelectRight, Some(TEXT_INPUT_KEY_CONTEXT)),
-        KeyBinding::new("secondary-a", SelectAll, Some(TEXT_INPUT_KEY_CONTEXT)),
-        KeyBinding::new("secondary-v", Paste, Some(TEXT_INPUT_KEY_CONTEXT)),
-        KeyBinding::new("secondary-c", Copy, Some(TEXT_INPUT_KEY_CONTEXT)),
-        KeyBinding::new("secondary-x", Cut, Some(TEXT_INPUT_KEY_CONTEXT)),
+        secondary_key_binding("secondary-a", SelectAll, Some(TEXT_INPUT_KEY_CONTEXT), cx),
+        secondary_key_binding("secondary-v", Paste, Some(TEXT_INPUT_KEY_CONTEXT), cx),
+        secondary_key_binding("secondary-c", Copy, Some(TEXT_INPUT_KEY_CONTEXT), cx),
+        secondary_key_binding("secondary-x", Cut, Some(TEXT_INPUT_KEY_CONTEXT), cx),
         KeyBinding::new("home", Home, Some(TEXT_INPUT_KEY_CONTEXT)),
         KeyBinding::new("end", End, Some(TEXT_INPUT_KEY_CONTEXT)),
         KeyBinding::new(
@@ -69,7 +88,8 @@ pub fn bind_text_input_keys(cx: &mut App) {
             Some(TEXT_INPUT_KEY_CONTEXT),
         ),
         KeyBinding::new("enter", SubmitInput, Some(TEXT_INPUT_KEY_CONTEXT)),
-    ]);
+    ];
+    cx.bind_keys(bindings);
 }
 
 pub struct InputChanged;
